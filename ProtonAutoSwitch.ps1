@@ -61,7 +61,16 @@ if (Get-NetAdapter -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 
     return
 }
 $mutex = New-Object System.Threading.Mutex($false, 'Global\MegaProtonAutoSwitch')
-if (-not $mutex.WaitOne(0)) { Show-Error 'Proton Auto Switch is already running (see the tray, bottom right).'; return }
+$got = $false
+try { $got = $mutex.WaitOne(0) } catch [System.Threading.AbandonedMutexException] { $got = $true }
+if (-not $got) {
+    # An older copy is running: close it and take over (so updates apply without tray clicks).
+    Get-CimInstance Win32_Process -Filter "Name='powershell.exe' OR Name='pwsh.exe'" |
+        Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -match 'ProtonAutoSwitch\.ps1' } |
+        ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+    try { $got = $mutex.WaitOne(10000) } catch [System.Threading.AbandonedMutexException] { $got = $true }
+    if (-not $got) { Show-Error 'Proton Auto Switch is already running (see the tray, bottom right).'; return }
+}
 
 # ---------- state: when MEGA blocked each config ----------
 $script:blocked = @{}
