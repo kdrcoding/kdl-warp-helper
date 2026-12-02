@@ -1,3 +1,4 @@
 *.log
 proton-configs/
 *.conf
+.dev/

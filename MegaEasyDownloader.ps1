@@ -6,7 +6,8 @@
 # Start it with "Start MEGA Easy Downloader.bat".
 param(
     [switch]$Screenshot, [string]$ShotState,       # used only to make the README pictures
-    [string]$TestLink, [string]$TestFolder         # used only for automatic tests (window off-screen)
+    [string]$TestLink, [string]$TestFolder,        # used only for automatic tests (window off-screen)
+    [switch]$Continue                              # open normally and press Download at once (last link + folder)
 )
 $Test = [bool]$TestLink
 $ErrorActionPreference = 'Continue'
@@ -375,7 +376,7 @@ function Update-Run {
 
     $lblPct.Text = '{0:N1}%' -f ($frac * 100)
     Set-Bar $frac $C.Blue
-    $left = [math]::Max(0, $total - $done)
+    $left = [math]::Max(0.0, $total - $done)   # 0.0: with 0 PowerShell picks the Int32 overload and fails above 2 GB
     $eta = if ($speed -gt 50KB -and $state -eq 'downloading') { 'about ' + (Format-Time ($left / $speed)) + ' left' } else { '' }
     $lblStats.Text = (@("$(Format-Size $done) of $(Format-Size $total)", $(if ($speed -gt 0 -and $state -eq 'downloading') { "$(Format-Size $speed)/s" }), $eta) | Where-Object { $_ }) -join '   |   '
     $lblFile.Text = if ($e.CurrentFile) { "Now: $($e.CurrentFile)   ($($e.FilesDone) of $($e.FilesTotal) files done)" } else { "$($e.FilesDone) of $($e.FilesTotal) files done" }
@@ -462,6 +463,10 @@ if ($Test) {
     $form.ShowInTaskbar = $false; $form.StartPosition = 'Manual'
     $form.Location = New-Object System.Drawing.Point(-6000, -6000)
     $form.Add_Shown({ $tbLink.Text = $TestLink; $tbFolder.Text = $TestFolder; $btnGo.PerformClick() })
+}
+
+if ($Continue -and -not $Test -and -not $Screenshot) {
+    $form.Add_Shown({ if ($tbLink.Text) { $btnGo.PerformClick() } })
 }
 
 [void]$form.ShowDialog()
