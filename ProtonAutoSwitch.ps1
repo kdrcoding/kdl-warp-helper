@@ -4,8 +4,8 @@
 # - You put a few Proton VPN WireGuard config files (*.conf, free servers) in the
 #   "proton-configs" folder next to this script.
 # - It connects one of them with WireGuard for Windows (a tray icon shows up).
-# - It watches the kiwi-dl log. When MEGA says the download limit is reached,
-#   it switches to the next config = new IP, and kiwi-dl continues by itself.
+# - It watches MEGA Easy Downloader. When MEGA says the download limit is reached,
+#   it switches to the next config = new IP, and the download continues by itself.
 # - When no download has run for 3 minutes, it disconnects and quits.
 #
 # Needs: WireGuard for Windows, run as administrator (the .bat asks once).
@@ -21,10 +21,11 @@ $work     = Join-Path $dataDir 'megaswitch.conf'     # tunnel name = megaswitch
 $tunnel   = 'megaswitch'
 $stateFile= Join-Path $dataDir 'proton-switch.json'
 $log      = Join-Path $dataDir 'proton-switch.log'
-$kdlLog   = Join-Path $env:LOCALAPPDATA 'kiwi-dl\logs\kiwi-dl.log'
+$kdlLog   = Join-Path $dataDir 'engine.log'           # written by MEGA Easy Downloader
+$engStat  = Join-Path $dataDir 'engine-status.txt'    # state|unix time|done|total
 $restHours = 6      # a server MEGA blocked is skipped for this long
 $graceSec  = 45     # after a switch, ignore older limit messages this long
-$idleQuit  = 180    # no kiwi-dl running this long = done, disconnect and quit
+$idleQuit  = 180    # no download running this long = done, disconnect and quit
 
 New-Item -ItemType Directory -Force $dataDir | Out-Null
 function Write-Log($m) { "$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')  $m" | Add-Content $log }
@@ -117,7 +118,7 @@ function Connect-Next($why) {
     return $null
 }
 
-# True when kiwi-dl logged a MEGA limit message after the last switch (+ grace).
+# True when the downloader logged a MEGA limit message after the last switch (+ grace).
 function Test-Limit {
     if (-not (Test-Path $kdlLog)) { return $false }
     $since = $script:switchedAt.AddSeconds($graceSec)
@@ -130,9 +131,13 @@ function Test-Limit {
     $false
 }
 
+# A download is running when MEGA Easy Downloader updated its status in the last minute.
 function Test-KdlRunning {
-    [bool](Get-CimInstance Win32_Process -Filter "Name='python.exe' OR Name='kiwi-dl.exe' OR Name='kdl.exe'" |
-           Where-Object { $_.CommandLine -match 'kiwi.?dl|kdl' })
+    try {
+        $p = (Get-Content -LiteralPath $engStat -Raw -ErrorAction Stop).Split('|')
+        $age = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - [long]$p[1]
+        return ($p[0] -in 'downloading', 'quota', 'listing', 'verifying') -and $age -lt 60
+    } catch { return $false }
 }
 
 function Stop-All($text) {

@@ -1,7 +1,8 @@
 # MEGA Easy Downloader
 # One window: paste a MEGA link, pick a folder, press Download.
-# Uses kiwi-dl (kdl) for the actual download. Shows real progress, resumes after crashes,
-# never downloads a finished file twice, and tells you what to do when MEGA's limit is hit.
+# Has its own download engine (MegaEngine.cs, next to this file): many connections at once,
+# resumes after crashes, never downloads a finished file twice, checks every finished file
+# with MEGA's own checksum, and tells you what to do when MEGA's limit is hit.
 # Start it with "Start MEGA Easy Downloader.bat".
 param(
     [switch]$Screenshot, [string]$ShotState,       # used only to make the README pictures
@@ -15,8 +16,8 @@ Add-Type -Namespace Native -Name Dpi -MemberDefinition '[DllImport("user32.dll")
 [System.Windows.Forms.Application]::EnableVisualStyles()
 
 # ---------------- settings you can change ----------------
-$Workers     = 16   # parallel connections per file (kdl default is 8)
-$MaxRestarts = 50   # give up after this many crashes in a row
+$Workers     = 16   # parallel connections per file
+$MaxRestarts = 50   # give up after this many network errors in a row
 # ----------------------------------------------------------
 
 $AppName      = 'MEGA Easy Downloader'
@@ -24,15 +25,14 @@ $Here         = $PSScriptRoot
 $DataDir      = Join-Path $env:LOCALAPPDATA 'MegaEasyDownloader'
 New-Item -ItemType Directory -Force -Path $DataDir | Out-Null
 $SettingsFile = Join-Path $DataDir 'settings.json'
-$ResultFile   = Join-Path $DataDir 'kdl-result.jsonl'
-$ErrFile      = Join-Path $DataDir 'kdl-output.txt'
-$InfoFile     = Join-Path $DataDir 'link-info.json'
 $LogFile      = Join-Path $DataDir 'app.log'
-$KdlLog       = Join-Path $env:LOCALAPPDATA 'kiwi-dl\logs\kiwi-dl.log'
+$EngineLog    = Join-Path $DataDir 'engine.log'
+$EngineStatus = Join-Path $DataDir 'engine-status.txt'
 $Warp         = Join-Path $env:ProgramFiles 'Cloudflare\Cloudflare WARP\warp-cli.exe'
 $ProtonExe    = Join-Path $env:ProgramFiles 'Proton\VPN\ProtonVPN.Launcher.exe'
 $ProtonUrl    = 'https://protonvpn.com/download'
-$KiwiInstall  = 'irm https://raw.githubusercontent.com/ruizhengu/kiwi-dl/main/install.ps1 | iex'
+$WireGuardExe = Join-Path $env:ProgramFiles 'WireGuard\wireguard.exe'
+$AutoSwitch   = Join-Path $Here 'Start Proton Auto Switch.bat'
 
 # Only one copy of the app at a time.
 $mutex = New-Object System.Threading.Mutex($false, 'Global\MegaEasyDownloader')
@@ -43,14 +43,14 @@ if (-not $Screenshot -and -not $TestLink -and -not $mutex.WaitOne(0)) {
 
 function Write-Log($m) { "$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')  $m" | Add-Content -LiteralPath $LogFile }
 
-function Find-Kiwi {
-    foreach ($n in 'kiwi-dl', 'kdl') {
-        $c = Get-Command $n -ErrorAction SilentlyContinue
-        if ($c) { return $c.Source }
-        $p = Join-Path $env:USERPROFILE ".local\bin\$n.exe"
-        if (Test-Path -LiteralPath $p) { return $p }
+# ---------------- the download engine ----------------
+try {
+    if (-not ('EasyMega.Engine' -as [type])) {
+        Add-Type -TypeDefinition ([IO.File]::ReadAllText((Join-Path $Here 'MegaEngine.cs'))) -ReferencedAssemblies System.Web.Extensions
     }
-    $null
+} catch {
+    [void][System.Windows.Forms.MessageBox]::Show("The file MegaEngine.cs is missing or damaged. Download the app again.`n`n$($_.Exception.Message)", $AppName, 'OK', 'Error')
+    exit 1
 }
 
 function Format-Size([double]$b) {
@@ -194,10 +194,11 @@ $OpenFolder = { if ($tbFolder.Text -and (Test-Path -LiteralPath $tbFolder.Text))
 $OpenProton = {
     if (Test-Path -LiteralPath $ProtonExe) { Start-Process $ProtonExe } else { Start-Process $ProtonUrl }
 }
-$InstallKiwi = {
-    Start-Process powershell -ArgumentList '-NoExit', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', "$KiwiInstall; Write-Host ''; Write-Host 'Done. Close this window and press Check again in $AppName.' -ForegroundColor Green"
+$StartAutoSwitch = { Start-Process -FilePath $AutoSwitch -WindowStyle Hidden }
+function Test-AutoSwitchReady {
+    (Test-Path -LiteralPath $WireGuardExe) -and (Test-Path -LiteralPath $AutoSwitch) -and
+        (@(Get-ChildItem -LiteralPath (Join-Path $Here 'proton-configs') -Filter *.conf -ErrorAction SilentlyContinue).Count -ge 2)
 }
-$CheckAgain = { Update-Setup }
 $NewWarpIp = {
     $ok = [System.Windows.Forms.MessageBox]::Show("Get a new Cloudflare WARP IP now?`n`nYour PC's internet drops for a few seconds while WARP re-registers.", $AppName, 'OKCancel', 'Question')
     if ($ok -ne 'OK') { return }
@@ -214,34 +215,22 @@ $NewWarpIp = {
     if ($new -eq $old) {
         [void][System.Windows.Forms.MessageBox]::Show("WARP gave the same IP again ($new). WARP has only a few IPs where you are. Try Proton VPN, or just wait.", $AppName)
     }
-    $script:limitSince = $null
 }
 function Get-Ip {
     try { ((Invoke-WebRequest 'https://1.1.1.1/cdn-cgi/trace' -UseBasicParsing -TimeoutSec 10).Content -split "`n" | Where-Object { $_ -match '^ip=' }) -replace '^ip=', '' } catch { $null }
 }
 
 # ---------------- state ----------------
-$script:kiwi = Find-Kiwi
-$script:proc = $null
-$script:files = @()        # from "kiwi-dl info": name + size
-$script:total = 0
+$script:eng = $null
 $script:starts = 0
 $script:running = $false
 $script:samples = New-Object System.Collections.Generic.List[object]
-$script:limitSince = $null
-$script:lastWrite = $null
-$script:lastMoveAt = Get-Date
+$script:limitShown = $false
 $script:userStopped = $false
 
-function Update-Setup {
-    $script:kiwi = Find-Kiwi
-    if (-not $script:kiwi) {
-        Set-Help 'One-time setup: install kiwi-dl' 'kiwi-dl does the actual MEGA download. Click Install, wait until it says Done, then Check again.' $C.Warn 'Install kiwi-dl' $InstallKiwi 'Check again' $CheckAgain $null $null
-        $btnGo.Enabled = $false
-    } else {
-        Set-Help 'Ready' 'Tip: to continue an old download, use the same link and the same folder as before.' $C.Ok $null $null $null $null $null $null
-        $btnGo.Enabled = $true
-    }
+function Set-Ready {
+    Set-Help 'Ready' 'Tip: to continue an old download, use the same link and the same folder as before.' $C.Ok $null $null $null $null $null $null
+    $btnGo.Enabled = $true
 }
 
 # ---------------- settings ----------------
@@ -259,133 +248,23 @@ $btnFolder.Add_Click({
     if ($d.ShowDialog() -eq 'OK') { $tbFolder.Text = $d.SelectedPath }
 })
 
-# ---------------- run a hidden command and wait while the window stays alive ----------------
-function Invoke-Hidden($exe, [string[]]$argList, $outFile, $errFile, [int]$timeoutSec = 60) {
-    $q = { param($s) '"' + ($s -replace '"', '\"') + '"' }
-    $line = (& $q $exe) + ' ' + (($argList | ForEach-Object { & $q $_ }) -join ' ') + ' 1> ' + (& $q $outFile) + ' 2> ' + (& $q $errFile)
-    $p = Start-Process cmd.exe -ArgumentList '/s', '/c', ('"' + $line + '"') -WindowStyle Hidden -PassThru
-    $until = (Get-Date).AddSeconds($timeoutSec)
-    while (-not $p.HasExited -and (Get-Date) -lt $until) { [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 100 }
-    if (-not $p.HasExited) { & taskkill.exe /PID $p.Id /T /F | Out-Null; return $null }
-    $p
-}
-
-# ---------------- progress from kdl's own resume files ----------------
-$ChunkKb = 128, 256, 384, 512, 640, 768, 896, 1024
-function Get-ChunkSize([long]$index, [long]$fileSize) {
-    $offset = 0L
-    if ($index -lt 8) {
-        for ($i = 0; $i -lt $index; $i++) { $offset += $ChunkKb[$i] * 1KB }
-        $size = $ChunkKb[$index] * 1KB
-    } else {
-        $offset = 4608KB + ($index - 8) * 1MB
-        $size = 1MB
-    }
-    [math]::Max(0, [math]::Min($size, $fileSize - $offset))
-}
-function Get-StateBytes($stateFile, [long]$fileSize) {
-    try {
-        $fs = [IO.File]::Open($stateFile, 'Open', 'Read', 'ReadWrite, Delete')
-        $raw = (New-Object IO.StreamReader($fs)).ReadToEnd(); $fs.Dispose()
-        $m = [regex]::Match($raw, '"completed_chunks"\s*:\s*\[([^\]]*)\]')
-        if (-not $m.Success -or -not $m.Groups[1].Value.Trim()) { return 0L }
-        $idx = $m.Groups[1].Value.Split(',')
-        $n = [long]$idx.Count
-        $lastIndex = 8 + [math]::Ceiling([math]::Max(0, $fileSize - 4608KB) / 1MB) - 1
-        $bytes = [long]$n * 1MB
-        foreach ($s in $idx) {   # small first chunks and the short last one
-            $i = [long]$s
-            if ($i -lt 8 -or $i -ge $lastIndex) { $bytes += (Get-ChunkSize $i $fileSize) - 1MB }
-        }
-        [math]::Max(0L, $bytes)
-    } catch { -1L }
-}
-
-$script:fileIndex = @{}
-$script:indexAt = [datetime]::MinValue
-function Get-Progress {
-    if (((Get-Date) - $script:indexAt).TotalSeconds -ge 15) {
-        $script:fileIndex = @{}
-        Get-ChildItem -LiteralPath $tbFolder.Text -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object {
-            if (-not $script:fileIndex.ContainsKey($_.Name)) { $script:fileIndex[$_.Name] = $_.FullName }
-        }
-        $script:indexAt = Get-Date
-    }
-    $done = 0L; $current = $null; $finished = 0
-    foreach ($f in $script:files) {
-        $path = $script:fileIndex[$f.name]
-        if (-not $path) { continue }
-        $state = "$path.mbstate"
-        if (Test-Path -LiteralPath $state) {
-            $b = Get-StateBytes $state $f.size
-            if ($b -lt 0) { $b = $script:lastStateBytes[$f.name] } else { $script:lastStateBytes[$f.name] = $b }
-            $done += [long]$b
-            if (-not $current) { $current = $f.name }
-        } elseif (Test-Path -LiteralPath $path) {
-            $done += $f.size; $finished++
-        }
-    }
-    @{ done = $done; current = $current; finished = $finished }
-}
-$script:lastStateBytes = @{}
-
-# Bytes written by the kdl processes (for the speed number).
-function Get-Written {
-    if (-not $script:proc -or $script:proc.HasExited) { return $null }
-    $all = Get-CimInstance Win32_Process
-    $ids = [System.Collections.Generic.HashSet[int]]::new(); [void]$ids.Add($script:proc.Id)
-    do { $added = 0; foreach ($p in $all) { if ($ids.Contains([int]$p.ParentProcessId) -and $ids.Add([int]$p.ProcessId)) { $added++ } } } while ($added)
-    $script:treeIds = $ids
-    ($all | Where-Object { $ids.Contains([int]$_.ProcessId) } | Measure-Object WriteTransferCount -Sum).Sum
-}
-
-# Did kdl write "waiting for MEGA's transfer quota" in its log recently?
-function Test-QuotaWait {
-    if (-not (Test-Path -LiteralPath $KdlLog) -or -not $script:treeIds) { return $false }
-    try {
-        $fs = [IO.File]::Open($KdlLog, 'Open', 'Read', 'ReadWrite, Delete')
-        $len = $fs.Length; $fs.Seek([math]::Max(0, $len - 65536), 'Begin') | Out-Null
-        $tail = (New-Object IO.StreamReader($fs)).ReadToEnd(); $fs.Dispose()
-    } catch { return $false }
-    $since = (Get-Date).AddSeconds(-90)
-    foreach ($line in ($tail -split "`n")) {
-        if ($line -notmatch 'transfer quota|quota exceeded|over quota') { continue }
-        $m = [regex]::Match($line, '^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d).*?pid=(\d+)')
-        if (-not $m.Success) { continue }
-        if (-not $script:treeIds.Contains([int]$m.Groups[2].Value)) { continue }
-        if ([datetime]::ParseExact($m.Groups[1].Value, 'yyyy-MM-dd HH:mm:ss', $null) -ge $since) { return $true }
-    }
-    $false
-}
-
-# Files already complete in the folder are skipped (kdl would download them again as "name (1)").
-function Get-SkipArgs {
-    $skip = @()
-    Get-ChildItem -LiteralPath $tbFolder.Text -Recurse -File -ErrorAction SilentlyContinue |
-        Where-Object { $_.Name -notmatch '\.(mbstate|mbclaim|lock)$' -and -not (Test-Path -LiteralPath "$($_.FullName).mbstate") } |
-        Where-Object { $n = $_.Name; $len = $_.Length; $script:files | Where-Object { $_.name -eq $n -and $_.size -eq $len } } |
-        ForEach-Object {
-            $skip += '-X'
-            $skip += ($_.Name -replace '\[', '[[]' -replace '(?<!\[)\]', '[]]' -replace '\*', '[*]' -replace '\?', '[?]')
-        }
-    , $skip
-}
-
-function Start-Kdl {
-    $skip = Get-SkipArgs
-    $argList = @('download', $tbLink.Text.Trim(), '-o', $tbFolder.Text, '-w', "$Workers", '--json') + $skip
-    Remove-Item -LiteralPath $ResultFile, $ErrFile -ErrorAction SilentlyContinue
-    $q = { param($s) '"' + ($s -replace '"', '\"') + '"' }
-    $line = (& $q $script:kiwi) + ' ' + (($argList | ForEach-Object { & $q $_ }) -join ' ') + ' 1> ' + (& $q $ResultFile) + ' 2> ' + (& $q $ErrFile)
-    $script:proc = Start-Process cmd.exe -ArgumentList '/s', '/c', ('"' + $line + '"') -WindowStyle Hidden -PassThru
-    $null = $script:proc.Handle   # keep the handle, or ExitCode stays empty after it ends
+function Start-Engine {
+    $script:eng = New-Object EasyMega.Engine
+    $script:eng.Workers = $Workers
+    $script:eng.LogPath = $EngineLog
+    $script:eng.StatusPath = $EngineStatus
+    $script:eng.Start($tbLink.Text.Trim(), $tbFolder.Text)
     $script:starts++
-    $script:lastWrite = $null; $script:lastMoveAt = Get-Date; $script:limitSince = $null
-    Write-Log "kdl started (start $script:starts, skipping $($skip.Count / 2) finished file(s))"
+    $script:samples.Clear(); $script:limitShown = $false
+    Write-Log "engine started (start $script:starts)"
 }
 
-function Stop-Kdl {
-    if ($script:proc -and -not $script:proc.HasExited) { & taskkill.exe /PID $script:proc.Id /T /F | Out-Null }
+function Stop-Engine {
+    if ($script:eng -and $script:eng.IsRunning) {
+        $script:eng.Stop()
+        $until = (Get-Date).AddSeconds(8)
+        while ($script:eng.IsRunning -and (Get-Date) -lt $until) { [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 100 }
+    }
 }
 
 function Set-Inputs([bool]$on) {
@@ -396,46 +275,27 @@ function Set-Inputs([bool]$on) {
 $btnGo.Add_Click({
     if ($script:running) {
         $script:userStopped = $true
-        Stop-Kdl
+        $btnGo.Enabled = $false
+        Stop-Engine
         Finish-Run 'Stopped' "Nothing is lost. Press Download again (same link, same folder) to continue." $C.Warn
         return
     }
     $link = $tbLink.Text.Trim()
-    if ($link -notmatch '^https://mega\.(nz|io|co\.nz)/') {
-        Set-Help 'That is not a MEGA link' 'It should start with https://mega.nz/ . Copy the whole link, including the part after #.' $C.Err $null $null $null $null $null $null
-        return
-    }
-    if (Get-CimInstance Win32_Process -Filter "Name='kdl.exe' OR Name='kiwi-dl.exe'" | Where-Object { $_.CommandLine -like "*$($tbFolder.Text)*" }) {
-        Set-Help 'Already downloading into this folder' 'Another kdl window is downloading into the same folder. Close it first (nothing is lost).' $C.Err $null $null $null $null $null $null
+    try { [void][EasyMega.MegaLink]::Parse($link) } catch {
+        $why = if ($_.Exception.InnerException) { $_.Exception.InnerException.Message } else { $_.Exception.Message }
+        Set-Help 'That is not a full MEGA link' "$why" $C.Err $null $null $null $null $null $null
         return
     }
     New-Item -ItemType Directory -Force -Path $tbFolder.Text | Out-Null
     Save-Settings
     Set-Inputs $false
-    $btnGo.Enabled = $false
     $lblPct.Text = 'Checking the link...'; $lblStats.Text = ''; $lblFile.Text = ''; Set-Bar 0 $C.Blue
     Set-Help 'Reading the file list from MEGA' 'This takes a few seconds.' $C.Blue $null $null $null $null $null $null
-
-    $p = Invoke-Hidden $script:kiwi @('info', $link, '--json') $InfoFile $ErrFile 90
-    $info = $null
-    try { $info = Get-Content -LiteralPath $InfoFile -Raw | ConvertFrom-Json } catch {}
-    if (-not $p -or -not $info) {
-        $why = (Get-Content -LiteralPath $ErrFile -Raw -ErrorAction SilentlyContinue) -replace '\s+', ' '
-        $btnGo.Enabled = $true; Set-Inputs $true
-        $lblPct.Text = 'Could not read the link'
-        Set-Help 'MEGA did not accept this link' ("Check the link is complete (with the part after #). " + $why.Substring(0, [math]::Min(140, $why.Length))) $C.Err $null $null $null $null $null $null
-        return
-    }
-    if ($info.files) { $script:files = @($info.files | ForEach-Object { @{ name = (Split-Path $_.path -Leaf); size = [long]$_.size } }) }
-    else { $script:files = @(@{ name = $info.name; size = [long]$info.size }) }
-    $script:total = [long](($script:files | ForEach-Object { $_.size } | Measure-Object -Sum).Sum)
-    Write-Log "start: $($script:files.Count) file(s), $(Format-Size $script:total) into '$($tbFolder.Text)'"
-
-    $script:starts = 0; $script:userStopped = $false; $script:samples.Clear(); $script:indexAt = [datetime]::MinValue
+    $script:starts = 0; $script:userStopped = $false
     $script:running = $true
     $btnGo.Text = 'Stop'; $btnGo.BackColor = $C.Btn; $btnGo.Enabled = $true
-    Set-Help 'Downloading' 'You can minimize this window. It continues where it stopped if something goes wrong.' $C.Blue 'Open folder' $OpenFolder $null $null $null $null
-    Start-Kdl
+    Start-Engine
+    Write-Log "start: '$($tbFolder.Text)'"
     $timer.Start()
 })
 
@@ -449,9 +309,9 @@ function Finish-Run($title, $text, $color) {
     Write-Log "end: $title"
 }
 
-# ---------------- every 3 seconds ----------------
+# ---------------- every 2 seconds ----------------
 $timer = New-Object System.Windows.Forms.Timer
-$timer.Interval = 3000
+$timer.Interval = 2000
 $script:busy = $false
 $timer.Add_Tick({
     if ($script:busy) { return }
@@ -459,80 +319,89 @@ $timer.Add_Tick({
     try { Update-Run } finally { $script:busy = $false }
 })
 
-function Update-Run {
-    $prog = Get-Progress
-    $frac = if ($script:total -gt 0) { $prog.done / $script:total } else { 0 }
+function Show-Downloading {
+    Set-Help 'Downloading' 'You can minimize this window. It continues where it stopped if something goes wrong.' $C.Blue 'Open folder' $OpenFolder $null $null $null $null
+}
 
-    if ($script:proc.HasExited) {
-        $code = $script:proc.ExitCode
-        $result = Get-Content -LiteralPath $ResultFile -Raw -ErrorAction SilentlyContinue
-        if ($code -eq 0 -or ($result -match 'matched no files')) {
+function Update-Run {
+    $e = $script:eng
+    $state = $e.State
+    $total = [double]$e.TotalBytes
+    $done = [double]$e.DoneBytes
+    $frac = if ($total -gt 0) { $done / $total } else { 0 }
+
+    switch ($state) {
+        'listing' { return }
+        'done' {
             Set-Bar 1 $C.Ok
-            $lblStats.Text = "$(Format-Size $script:total) downloaded"; $lblFile.Text = ''
-            Finish-Run 'Download finished' "Everything is in your folder." $C.Ok
+            $lblStats.Text = "$(Format-Size $total) downloaded and checked"; $lblFile.Text = ''
+            Finish-Run 'Download finished' 'Everything is in your folder and passed MEGA''s file check.' $C.Ok
             if ($Test) { $form.Close(); return }
             [System.Media.SystemSounds]::Asterisk.Play()
             & $OpenFolder
             return
         }
-        if ($code -eq 2) {
-            Finish-Run 'kdl did not accept the link' 'Check the link and try again.' $C.Err
+        'stopped' { return }
+        'error' {
+            Write-Log "engine error: $($e.Message)"
+            if ($e.Fatal) { Finish-Run 'Download stopped' $e.Message $C.Err; if ($Test) { $form.Close() }; return }
+            if ($script:starts -ge $MaxRestarts) { Finish-Run 'Stopped after too many errors' "Look at the log: $EngineLog" $C.Err; return }
+            Set-Help 'Connection problem, starting again' 'Nothing is lost. It continues where it stopped.' $C.Warn 'Open folder' $OpenFolder $null $null $null $null
+            Start-Engine
             return
         }
-        if ($script:starts -ge $MaxRestarts) {
-            Finish-Run 'Stopped after too many errors' "Look at the log: $LogFile" $C.Err
+        'verifying' {
+            $size = [double]$e.CurrentSize
+            $v = if ($size -gt 0) { $e.VerifyDone / $size } else { 0 }
+            $lblPct.Text = 'Checking the finished file...  {0:N0}%' -f ($v * 100)
+            Set-Bar $v $C.Ok
+            $lblStats.Text = 'MEGA''s checksum makes sure the file is not damaged. This reads the whole file once.'
+            $lblFile.Text = "File: $($e.CurrentFile)"
+            Set-Help 'Almost done' 'Checking the file. Big files take a few minutes.' $C.Ok 'Open folder' $OpenFolder $null $null $null $null
             return
         }
-        $why = ([regex]::Matches("$result", '"error": "([^"]*)"') | ForEach-Object { $_.Groups[1].Value }) -join '; '
-        Write-Log "kdl stopped (code $code): $why"
-        Set-Help 'Connection dropped, starting again' 'Nothing is lost. It continues where it stopped.' $C.Warn 'Open folder' $OpenFolder $null $null $null $null
-        Start-Sleep -Seconds 3
-        Start-Kdl
-        return
     }
 
-    # speed
-    $w = Get-Written
+    # speed from the bytes received in the last 30 seconds
     $now = Get-Date
-    if ($null -ne $w) {
-        if ($null -ne $script:lastWrite -and ($w - $script:lastWrite) -ge 256KB) { $script:lastMoveAt = $now }
-        $script:lastWrite = $w
-        $script:samples.Add(@{ t = $now; b = [double]$w })
-        while ($script:samples.Count -gt 2 -and ($now - $script:samples[0].t).TotalSeconds -gt 30) { $script:samples.RemoveAt(0) }
-    }
+    $script:samples.Add(@{ t = $now; b = [double]$e.NetBytes })
+    while ($script:samples.Count -gt 2 -and ($now - $script:samples[0].t).TotalSeconds -gt 30) { $script:samples.RemoveAt(0) }
     $speed = 0
     if ($script:samples.Count -ge 2) {
         $a = $script:samples[0]; $z = $script:samples[$script:samples.Count - 1]
         $dt = ($z.t - $a.t).TotalSeconds
         if ($dt -gt 0) { $speed = [math]::Max(0.0, ($z.b - $a.b) / $dt) }
     }
-    if ((($now - $script:lastMoveAt).TotalSeconds) -gt 20) { $speed = 0 }
 
     $lblPct.Text = '{0:N1}%' -f ($frac * 100)
     Set-Bar $frac $C.Blue
-    $left = [math]::Max(0, $script:total - $prog.done)
-    $eta = if ($speed -gt 50KB) { 'about ' + (Format-Time ($left / $speed)) + ' left' } else { '' }
-    $lblStats.Text = (@("$(Format-Size $prog.done) of $(Format-Size $script:total)", $(if ($speed -gt 0) { "$(Format-Size $speed)/s" }), $eta) | Where-Object { $_ }) -join '   |   '
-    $lblFile.Text = if ($prog.current) { "Now: $($prog.current)   ($($prog.finished) of $($script:files.Count) files done)" } else { "$($prog.finished) of $($script:files.Count) files done" }
+    $left = [math]::Max(0, $total - $done)
+    $eta = if ($speed -gt 50KB -and $state -eq 'downloading') { 'about ' + (Format-Time ($left / $speed)) + ' left' } else { '' }
+    $lblStats.Text = (@("$(Format-Size $done) of $(Format-Size $total)", $(if ($speed -gt 0 -and $state -eq 'downloading') { "$(Format-Size $speed)/s" }), $eta) | Where-Object { $_ }) -join '   |   '
+    $lblFile.Text = if ($e.CurrentFile) { "Now: $($e.CurrentFile)   ($($e.FilesDone) of $($e.FilesTotal) files done)" } else { "$($e.FilesDone) of $($e.FilesTotal) files done" }
 
     # MEGA's download limit
-    $stalled = ($now - $script:lastMoveAt).TotalSeconds -gt 20
-    if ($stalled -and (Test-QuotaWait)) {
-        if (-not $script:limitSince) { $script:limitSince = $now; Write-Log 'MEGA download limit reached' }
+    if ($state -eq 'quota') {
+        if (-not $script:limitShown) { $script:limitShown = $true; Write-Log 'MEGA download limit reached' }
         Set-Bar $frac $C.Warn
         $lblPct.Text = '{0:N1}%   paused: MEGA limit' -f ($frac * 100)
+        $lblStats.Text = "$(Format-Size $done) of $(Format-Size $total)   |   tries again every 30 seconds"
         $hasProton = Test-Path -LiteralPath $ProtonExe
         $hasWarp = Test-Path -LiteralPath $Warp
-        $text = if ($hasProton) { 'Open Proton VPN and click Change server. It continues by itself. Or just wait.' }
-                else { 'Free fix: install Proton VPN, connect, it continues by itself. Or just wait.' }
-        Set-Help 'MEGA download limit reached' $text $C.Warn `
-            $(if ($hasProton) { 'Open Proton VPN' } else { 'Get Proton VPN (free)' }) $OpenProton `
-            $(if ($hasWarp) { 'New WARP IP' } else { $null }) $(if ($hasWarp) { $NewWarpIp } else { $null }) `
-            'Open folder' $OpenFolder
-    } elseif ($script:limitSince -and -not $stalled) {
-        $script:limitSince = $null
-        Write-Log 'download moving again'
-        Set-Help 'Downloading' 'You can minimize this window. It continues where it stopped if something goes wrong.' $C.Blue 'Open folder' $OpenFolder $null $null $null $null
+        if (Test-AutoSwitchReady) {
+            Set-Help 'MEGA download limit reached' 'Proton Auto Switch changes server for you. Or in Proton VPN click Change server.' $C.Warn `
+                'Start Auto Switch' $StartAutoSwitch 'Open Proton VPN' $OpenProton 'Open folder' $OpenFolder
+        } else {
+            $text = if ($hasProton) { 'Open Proton VPN and click Change server. It continues by itself. Or just wait.' }
+                    else { 'Free fix: install Proton VPN, connect, it continues by itself. Or just wait.' }
+            Set-Help 'MEGA download limit reached' $text $C.Warn `
+                $(if ($hasProton) { 'Open Proton VPN' } else { 'Get Proton VPN (free)' }) $OpenProton `
+                $(if ($hasWarp) { 'New WARP IP' } else { $null }) $(if ($hasWarp) { $NewWarpIp } else { $null }) `
+                'Open folder' $OpenFolder
+        }
+    } else {
+        if ($script:limitShown) { $script:limitShown = $false; Write-Log 'download moving again' }
+        Show-Downloading
     }
 }
 
@@ -541,11 +410,11 @@ $form.Add_FormClosing({
     if ($script:running -and -not $Screenshot -and -not $Test) {
         $a = [System.Windows.Forms.MessageBox]::Show("Stop the download and close?`n`nNothing is lost: open the app again with the same link and folder to continue.", $AppName, 'YesNo', 'Question')
         if ($a -ne 'Yes') { $ce.Cancel = $true; return }
-        Stop-Kdl
     }
+    Stop-Engine
 })
 
-Update-Setup
+Set-Ready
 
 # Screenshot mode: show a sample state, save the window as a PNG, close. Never downloads.
 if ($Screenshot) {
@@ -553,27 +422,26 @@ if ($Screenshot) {
         $tbLink.Text = 'https://mega.nz/folder/AbCdEfGh#K3y-0f-Your-Sh4red-F0lder'
         $tbFolder.Text = 'C:\Users\you\Downloads\MEGA'
         switch ($ShotState) {
-            'ready' { Set-Help 'Ready' 'Tip: to continue an old download, use the same link and the same folder as before.' $C.Ok $null $null $null $null $null $null }
+            'ready' { Set-Ready }
             'downloading' {
                 $btnGo.Text = 'Stop'; $btnGo.BackColor = $C.Btn
                 $lblPct.Text = '47.3%'; Set-Bar 0.473 $C.Blue
                 $lblStats.Text = '65.10 GB of 137.40 GB   |   14.8 MB/s   |   about 1 h 23 min left'
                 $lblFile.Text = 'Now: big-file.7z   (2 of 3 files done)'
-                Set-Help 'Downloading' 'You can minimize this window. It continues where it stopped if something goes wrong.' $C.Blue 'Open folder' {} $null $null $null $null
+                Show-Downloading
             }
             'limit' {
                 $btnGo.Text = 'Stop'; $btnGo.BackColor = $C.Btn
                 $lblPct.Text = '61.8%   paused: MEGA limit'; Set-Bar 0.618 $C.Warn
-                $lblStats.Text = '84.90 GB of 137.40 GB'
+                $lblStats.Text = '84.90 GB of 137.40 GB   |   tries again every 30 seconds'
                 $lblFile.Text = 'Now: big-file.7z   (2 of 3 files done)'
-                Set-Help 'MEGA download limit reached' 'Open Proton VPN and click Change server. It continues by itself. Or just wait.' $C.Warn 'Open Proton VPN' {} 'New WARP IP' {} 'Open folder' {}
+                Set-Help 'MEGA download limit reached' 'Proton Auto Switch changes server for you. Or in Proton VPN click Change server.' $C.Warn 'Start Auto Switch' {} 'Open Proton VPN' {} 'Open folder' {}
             }
             'done' {
                 $lblPct.Text = 'Download finished'; Set-Bar 1 $C.Ok
-                $lblStats.Text = '137.40 GB downloaded'; $lblFile.Text = ''
-                Set-Help 'Download finished' 'Everything is in your folder.' $C.Ok 'Open folder' {} $null $null $null $null
+                $lblStats.Text = '137.40 GB downloaded and checked'; $lblFile.Text = ''
+                Set-Help 'Download finished' 'Everything is in your folder and passed MEGA''s file check.' $C.Ok 'Open folder' {} $null $null $null $null
             }
-            'setup' { $btnGo.Enabled = $false; Set-Help 'One-time setup: install kiwi-dl' 'kiwi-dl does the actual MEGA download. Click Install, wait until it says Done, then Check again.' $C.Warn 'Install kiwi-dl' {} 'Check again' {} $null $null }
         }
         $form.Refresh(); [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 400; [System.Windows.Forms.Application]::DoEvents()
         # PrintWindow with PW_RENDERFULLCONTENT captures the real window, even off-screen.

@@ -11,13 +11,14 @@ Paste the link, pick a folder, press **Download**. That's it.
 - 🚫 **Never downloads a finished file twice.**
 - 🛑 **Hit MEGA's download limit?** It tells you in plain words and gives you a one-click fix (see [MEGA's download limit](#megas-download-limit)).
 - 🔁 **Optional, free: Proton Auto Switch.** Moves to another free Proton VPN server by itself every time MEGA's limit hits, so big downloads run without you (see [Automatic server switching](#automatic-server-switching-free-no-clicking)).
-- 🔒 **Nothing hidden:** the whole app is plain readable scripts (`MegaEasyDownloader.ps1`, `ProtonAutoSwitch.ps1`). No `.exe`, no installer, nothing runs in the background after you close it.
+- 🔒 **Nothing hidden:** the whole app is plain readable files (`MegaEasyDownloader.ps1`, `MegaEngine.cs`, `ProtonAutoSwitch.ps1`). No `.exe`, no installer, nothing else to install, nothing runs in the background after you close it.
+- ✅ **Checks every finished file** with MEGA's own checksum, so you know it is not damaged.
 
-The actual downloading is done by the free tool **[kiwi-dl](https://github.com/ruizhengu/kiwi-dl)**. This app is the easy window on top of it.
+It has its **own download engine** (`MegaEngine.cs`): 16 connections at once, decrypts MEGA's files on the fly, and can even continue downloads started with kiwi-dl.
 
 ---
 
-## Setup (one time, about 5 minutes)
+## Setup (one time, about 2 minutes)
 
 ### 1. Download this app
 
@@ -30,18 +31,6 @@ The actual downloading is done by the free tool **[kiwi-dl](https://github.com/r
 Double-click **`Start MEGA Easy Downloader.bat`**.
 
 > If Windows shows a blue box "Windows protected your PC", click **More info**, then **Run anyway**. Windows shows that for every downloaded script.
-
-### 3. Install kiwi-dl (first time only)
-
-The first time, the app shows this:
-
-![First-time setup](docs/app-setup.png)
-
-1. Click **Install kiwi-dl**. A blue PowerShell window opens and installs it.
-2. When it says **Done**, close that blue window.
-3. Click **Check again**. The **Download** button turns on.
-
-You only do this once.
 
 ---
 
@@ -73,6 +62,7 @@ MEGA only lets each internet address (IP) download a few GB for free, then pause
 
 | Button | What it does |
 |---|---|
+| **Start Auto Switch** | Shows up once you set up [Proton Auto Switch](#automatic-server-switching-free-no-clicking). Changes server for you every time the limit hits. |
 | **Open Proton VPN** / **Get Proton VPN (free)** | **Recommended.** Proton VPN is free with no data limit. It gives you a different IP, so MEGA lets you download again. See below. |
 | **New WARP IP** | Only if you have Cloudflare WARP (1.1.1.1). Gets a new WARP IP. ⚠️ Your PC's internet drops for a few seconds while it does that. |
 | *(do nothing)* | Just leave it open. It keeps trying and continues by itself when MEGA's limit wears off (usually a few hours). |
@@ -164,9 +154,6 @@ The log is at `%LOCALAPPDATA%\MegaEasyDownloader\proton-switch.log`.
 **Where is my file while it's downloading?**
 In the folder you picked. Big files show their full size from the start, but they're only finished when the app says so. Don't open them before that.
 
-**It says "Already downloading into this folder".**
-Another download window (kdl) is using the same folder. Close it first; nothing is lost.
-
 **It says "MEGA did not accept this link".**
 The link is probably cut off. Copy it again, including the part after `#`.
 
@@ -181,7 +168,7 @@ Open `MegaEasyDownloader.ps1` in Notepad. Near the top, `$Workers = 16` is the n
 ## Good to know
 
 - Only download things you're allowed to download, and respect MEGA's terms. Use at your own risk.
-- Not affiliated with MEGA, Proton, Cloudflare or kiwi-dl.
+- Not affiliated with MEGA, Proton or Cloudflare.
 
 ## License
 
