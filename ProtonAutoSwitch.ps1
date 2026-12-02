@@ -1,0 +1,187 @@
+# Proton Auto Switch - gives your MEGA download a new IP by itself.
+#
+# How it works:
+# - You put a few Proton VPN WireGuard config files (*.conf, free servers) in the
+#   "proton-configs" folder next to this script.
+# - It connects one of them with WireGuard for Windows (a tray icon shows up).
+# - It watches the kiwi-dl log. When MEGA says the download limit is reached,
+#   it switches to the next config = new IP, and kiwi-dl continues by itself.
+# - When no download has run for 3 minutes, it disconnects and quits.
+#
+# Needs: WireGuard for Windows, run as administrator (the .bat asks once).
+# The Proton VPN app itself must be DISCONNECTED while this runs.
+param([switch]$Once)   # -Once: connect the first config, show the IP, quit (test)
+
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+
+$wg       = 'C:\Program Files\WireGuard\wireguard.exe'
+$confDir  = Join-Path $PSScriptRoot 'proton-configs'
+$dataDir  = Join-Path $env:LOCALAPPDATA 'MegaEasyDownloader'
+$work     = Join-Path $dataDir 'megaswitch.conf'     # tunnel name = megaswitch
+$tunnel   = 'megaswitch'
+$stateFile= Join-Path $dataDir 'proton-switch.json'
+$log      = Join-Path $dataDir 'proton-switch.log'
+$kdlLog   = Join-Path $env:LOCALAPPDATA 'kiwi-dl\logs\kiwi-dl.log'
+$restHours = 6      # a server MEGA blocked is skipped for this long
+$graceSec  = 45     # after a switch, ignore older limit messages this long
+$idleQuit  = 180    # no kiwi-dl running this long = done, disconnect and quit
+
+New-Item -ItemType Directory -Force $dataDir | Out-Null
+function Write-Log($m) { "$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')  $m" | Add-Content $log }
+
+function Show-Error($text) {
+    [System.Windows.Forms.MessageBox]::Show($text, 'Proton Auto Switch', 'OK', 'Warning') | Out-Null
+}
+
+# ---------- checks ----------
+$id = [Security.Principal.WindowsIdentity]::GetCurrent()
+if (-not ([Security.Principal.WindowsPrincipal]$id).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+    Show-Error "Please start it with 'Start Proton Auto Switch.bat' (it needs administrator rights to switch VPN servers)."
+    return
+}
+if (-not (Test-Path $wg)) {
+    Show-Error "WireGuard for Windows is not installed.`n`nGet it free from https://www.wireguard.com/install/ and start this again."
+    return
+}
+$confs = @(Get-ChildItem -LiteralPath $confDir -Filter *.conf -ErrorAction SilentlyContinue | Sort-Object Name)
+if ($confs.Count -lt 2) {
+    New-Item -ItemType Directory -Force $confDir | Out-Null
+    Show-Error "Put at least 2 Proton VPN WireGuard files (*.conf) in this folder:`n`n$confDir`n`nThe README shows how to get them (free)."
+    Start-Process explorer.exe $confDir
+    return
+}
+if (Get-NetAdapter -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Up' -and $_.InterfaceDescription -match 'Proton' }) {
+    Show-Error "Proton VPN app is still connected.`n`nOpen Proton VPN, click Disconnect, then start this again."
+    return
+}
+$mutex = New-Object System.Threading.Mutex($false, 'Global\MegaProtonAutoSwitch')
+if (-not $mutex.WaitOne(0)) { Show-Error 'Proton Auto Switch is already running (see the tray, bottom right).'; return }
+
+# ---------- state: when MEGA blocked each config ----------
+$script:blocked = @{}
+if (Test-Path $stateFile) {
+    try { (Get-Content $stateFile -Raw | ConvertFrom-Json).PSObject.Properties | ForEach-Object { $script:blocked[$_.Name] = [datetime]$_.Value } } catch {}
+}
+function Save-State { $script:blocked | ConvertTo-Json | Set-Content $stateFile }
+
+function Get-Ip {
+    try {
+        $t = (Invoke-WebRequest https://1.1.1.1/cdn-cgi/trace -UseBasicParsing -TimeoutSec 8).Content
+        (($t -split "`n") | Where-Object { $_ -match '^ip=' }) -replace '^ip=', ''
+    } catch { $null }
+}
+
+function Disconnect-Tunnel {
+    & $wg /uninstalltunnelservice $tunnel 2>$null | Out-Null
+    for ($i = 0; $i -lt 20 -and (Get-Service "WireGuardTunnel`$$tunnel" -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Milliseconds 500 }
+}
+
+# Next config that MEGA did not block in the last $restHours hours (oldest block first if all are).
+function Get-NextConf {
+    $now = Get-Date
+    $n = $confs.Count
+    for ($k = 1; $k -le $n; $k++) {
+        $c = $confs[($script:idx + $k) % $n]
+        $b = $script:blocked[$c.Name]
+        if (-not $b -or ($now - $b).TotalHours -ge $restHours) { $script:idx = ($script:idx + $k) % $n; return $c }
+    }
+    $oldest = $confs | Sort-Object { $script:blocked[$_.Name] } | Select-Object -First 1
+    $script:idx = [array]::IndexOf($confs, $oldest)
+    return $oldest
+}
+
+function Connect-Next($why) {
+    $icon.Text = 'Switching server...'
+    $old = Get-Ip
+    for ($try = 0; $try -lt $confs.Count; $try++) {
+        $c = Get-NextConf
+        Disconnect-Tunnel
+        Copy-Item -LiteralPath $c.FullName $work -Force
+        & $wg /installtunnelservice $work 2>$null | Out-Null
+        $ip = $null
+        for ($i = 0; $i -lt 10 -and -not $ip; $i++) { Start-Sleep 2; $ip = Get-Ip }
+        if ($ip) {
+            $script:current = $c.Name
+            $script:switchedAt = Get-Date
+            $script:switches++
+            Write-Log "switch $script:switches ($why): $old -> $ip via $($c.Name)"
+            $icon.Text = "Server: $($c.BaseName)  ($script:switches switches)"
+            return $ip
+        }
+        Write-Log "  $($c.Name) gave no internet, trying the next one"
+        $script:blocked[$c.Name] = Get-Date; Save-State
+    }
+    Disconnect-Tunnel
+    Write-Log 'no config works; disconnected'
+    $icon.ShowBalloonTip(10000, 'Proton Auto Switch', 'None of the config files connect. Get new ones from your Proton account.', 'Warning')
+    return $null
+}
+
+# True when kiwi-dl logged a MEGA limit message after the last switch (+ grace).
+function Test-Limit {
+    if (-not (Test-Path $kdlLog)) { return $false }
+    $since = $script:switchedAt.AddSeconds($graceSec)
+    if ((Get-Date) -lt $since) { return $false }
+    foreach ($line in (Get-Content $kdlLog -Tail 300)) {
+        if ($line -notmatch "transfer quota|509") { continue }
+        try { $t = [datetime]::ParseExact($line.Substring(0, 23), 'yyyy-MM-dd HH:mm:ss.fff', $null) } catch { continue }
+        if ($t -gt $since) { return $true }
+    }
+    $false
+}
+
+function Test-KdlRunning {
+    [bool](Get-CimInstance Win32_Process -Filter "Name='python.exe' OR Name='kiwi-dl.exe' OR Name='kdl.exe'" |
+           Where-Object { $_.CommandLine -match 'kiwi.?dl|kdl' })
+}
+
+function Stop-All($text) {
+    if ($timer) { $timer.Stop() }
+    Disconnect-Tunnel
+    Remove-Item $work -Force -ErrorAction SilentlyContinue
+    Write-Log "STOP: $text"
+    $icon.ShowBalloonTip(8000, 'Proton Auto Switch', "$text VPN off, normal internet back.", 'Info')
+    Start-Sleep 8
+    $icon.Visible = $false; $icon.Dispose()
+    [System.Windows.Forms.Application]::Exit()
+}
+
+# ---------- tray ----------
+$icon = New-Object System.Windows.Forms.NotifyIcon
+$icon.Icon = [System.Drawing.SystemIcons]::Shield
+$icon.Visible = $true
+$menu = New-Object System.Windows.Forms.ContextMenuStrip
+$null = $menu.Items.Add('Switch server now', $null, { $script:blocked[$script:current] = Get-Date; Save-State; [void](Connect-Next 'by you') })
+$null = $menu.Items.Add('Open config folder', $null, { Start-Process explorer.exe $confDir })
+$null = $menu.Items.Add('Stop (VPN off)', $null, { Stop-All 'Stopped by you.' })
+$icon.ContextMenuStrip = $menu
+
+$script:idx = -1
+$script:switches = 0
+$script:current = ''
+$script:switchedAt = Get-Date
+$script:lastKdl = Get-Date
+$script:busy = $false
+
+Write-Log "started with $($confs.Count) configs"
+$ip = Connect-Next 'start'
+if ($Once) { "connected: $ip via $script:current"; Stop-All 'Test done.'; return }
+if (-not $ip) { Stop-All 'Could not connect.'; return }
+$icon.ShowBalloonTip(6000, 'Proton Auto Switch running', "New IP $ip. When MEGA's limit hits, it switches server by itself.", 'Info')
+
+$timer = New-Object System.Windows.Forms.Timer
+$timer.Interval = 10000
+$timer.Add_Tick({
+    if ($script:busy) { return }
+    $script:busy = $true
+    try {
+        if (Test-KdlRunning) { $script:lastKdl = Get-Date }
+        elseif (((Get-Date) - $script:lastKdl).TotalSeconds -ge $idleQuit) { Stop-All 'No download running any more.'; return }
+        if (Test-Limit) {
+            $script:blocked[$script:current] = Get-Date; Save-State
+            [void](Connect-Next 'MEGA limit')
+        }
+    } finally { $script:busy = $false }
+})
+$timer.Start()
+[System.Windows.Forms.Application]::Run()
