@@ -32,6 +32,7 @@ $EngineStatus = Join-Path $DataDir 'engine-status.txt'
 $Warp         = Join-Path $env:ProgramFiles 'Cloudflare\Cloudflare WARP\warp-cli.exe'
 $ProtonExe    = Join-Path $env:ProgramFiles 'Proton\VPN\ProtonVPN.Launcher.exe'
 $ProtonUrl    = 'https://protonvpn.com/download'
+$WarpUrl      = 'https://one.one.one.one/'
 $WireGuardExe = Join-Path $env:ProgramFiles 'WireGuard\wireguard.exe'
 $AutoSwitch   = Join-Path $Here 'Start Proton Auto Switch.bat'
 
@@ -254,8 +255,9 @@ function Test-AutoSwitchReady {
     (Test-Path -LiteralPath $WireGuardExe) -and (Test-Path -LiteralPath $AutoSwitch) -and
         (@(Get-ChildItem -LiteralPath (Join-Path $Here 'proton-configs') -Filter *.conf -ErrorAction SilentlyContinue).Count -ge 2)
 }
+$GetWarp = { Start-Process $WarpUrl }
 $NewWarpIp = {
-    $ok = [System.Windows.Forms.MessageBox]::Show("Get a new Cloudflare WARP IP now?`n`nYour PC's internet drops for a few seconds while WARP re-registers.", $AppName, 'OKCancel', 'Question')
+    $ok = [System.Windows.Forms.MessageBox]::Show("Get a new Cloudflare WARP IP now?`n`n- Your PC's internet drops for a few seconds while WARP re-registers.`n- Use only one VPN: disconnect Proton VPN and stop Auto Switch first.`n- WARP has only a few IPs, so sometimes it gives the same one again.", $AppName, 'OKCancel', 'Question')
     if ($ok -ne 'OK') { return }
     $lblHelpTitle.Text = 'Getting a new WARP IP...'; $form.Refresh()
     $old = Get-Ip; $new = $old
@@ -445,16 +447,18 @@ function Update-Run {
         $lblStats.Text = "$(Format-Size $done) of $(Format-Size $total)   |   tries again every 30 seconds"
         $hasProton = Test-Path -LiteralPath $ProtonExe
         $hasWarp = Test-Path -LiteralPath $Warp
+        # Three free ways around the limit: Proton Auto Switch, Proton (Change server), Cloudflare WARP (new IP).
+        $warpText = if ($hasWarp) { 'New WARP IP' } else { 'Get WARP (free)' }
+        $warpAct  = if ($hasWarp) { $NewWarpIp } else { $GetWarp }
         if (Test-AutoSwitchReady) {
-            Set-Help 'MEGA download limit reached' 'Proton Auto Switch changes server for you. Or in Proton VPN click Change server.' $C.Warn `
-                'Start Auto Switch' $StartAutoSwitch 'Open Proton VPN' $OpenProton 'Open folder' $OpenFolder
+            Set-Help 'MEGA download limit reached' 'Free fixes: Auto Switch, Proton Change server, or a new WARP IP. Or just wait.' $C.Warn `
+                'Start Auto Switch' $StartAutoSwitch 'Open Proton VPN' $OpenProton $warpText $warpAct
         } else {
-            $text = if ($hasProton) { 'Open Proton VPN and click Change server. It continues by itself. Or just wait.' }
-                    else { 'Free fix: install Proton VPN, connect, it continues by itself. Or just wait.' }
+            $text = if ($hasProton) { 'Free fixes: Proton VPN (click Change server) or a new WARP IP. Or just wait.' }
+                    else { 'Free fixes: Proton VPN (recommended) or Cloudflare WARP give you a new IP. Or just wait.' }
             Set-Help 'MEGA download limit reached' $text $C.Warn `
                 $(if ($hasProton) { 'Open Proton VPN' } else { 'Get Proton VPN (free)' }) $OpenProton `
-                $(if ($hasWarp) { 'New WARP IP' } else { $null }) $(if ($hasWarp) { $NewWarpIp } else { $null }) `
-                'Open folder' $OpenFolder
+                $warpText $warpAct 'Open folder' $OpenFolder
         }
     } else {
         if ($script:limitShown) { $script:limitShown = $false; Write-Log 'download moving again' }
@@ -494,7 +498,7 @@ if ($Screenshot) {
                 $lblPct.Text = '61.8%   paused: MEGA limit'; Set-Bar 0.618 $C.Warn
                 $lblStats.Text = '84.90 GB of 137.40 GB   |   tries again every 30 seconds'
                 $lblFile.Text = 'Now: big-file.7z   (2 of 3 files done)'
-                Set-Help 'MEGA download limit reached' 'Proton Auto Switch changes server for you. Or in Proton VPN click Change server.' $C.Warn 'Start Auto Switch' {} 'Open Proton VPN' {} 'Open folder' {}
+                Set-Help 'MEGA download limit reached' 'Free fixes: Auto Switch, Proton Change server, or a new WARP IP. Or just wait.' $C.Warn 'Start Auto Switch' {} 'Open Proton VPN' {} 'New WARP IP' {}
             }
             'done' {
                 $lblPct.Text = 'Download finished'; Set-Bar 1 $C.Ok

@@ -62,13 +62,13 @@ MEGA only lets each internet address (IP) download a few GB for free, then pause
 
 ![MEGA limit reached](docs/app-limit.png)
 
-**Your download is safe.** You have three choices:
+**Your download is safe.** Pick any of these free ways around it:
 
 | Button | What it does |
 |---|---|
 | **Start Auto Switch** | Shows up once you set up [Proton Auto Switch](#automatic-server-switching-free-no-clicking). Changes server for you every time the limit hits. |
 | **Open Proton VPN** / **Get Proton VPN (free)** | **Recommended.** Proton VPN is free with no data limit. It gives you a different IP, so MEGA lets you download again. See below. |
-| **New WARP IP** | Only if you have Cloudflare WARP (1.1.1.1). Gets a new WARP IP. ⚠️ Your PC's internet drops for a few seconds while it does that. |
+| **New WARP IP** / **Get WARP (free)** | Uses Cloudflare WARP (the free "1.1.1.1" app) to get a new IP. If you don't have it, the button opens the download page (see [Using Cloudflare WARP](#using-cloudflare-warp-free)). ⚠️ Your PC's internet drops for a few seconds while it changes IP, and WARP has only a few IPs, so it may give the same one again. Turn Proton off first. |
 | *(do nothing)* | Just leave it open. It keeps trying and continues by itself when MEGA's limit wears off (usually a few hours). |
 
 ### Using Proton VPN (free)
@@ -80,7 +80,14 @@ MEGA only lets each internet address (IP) download a few GB for free, then pause
 
 > Free Proton servers are shared by many people, so some servers are already limited by MEGA. If it still says "paused: MEGA limit" after a minute or two, click **Change server** again.
 
-> Use **only one VPN at a time.** If you use Proton, turn Cloudflare WARP off.
+> Use **only one VPN at a time.** If you use Proton, turn Cloudflare WARP off. If you use WARP, disconnect Proton and stop Auto Switch.
+
+### Using Cloudflare WARP (free)
+
+1. Click **Get WARP (free)** in the app (or go to https://one.one.one.one/), download **Windows**, install it.
+2. Open **Cloudflare WARP** (the orange cloud near the clock) and switch it **on**.
+3. When MEGA's limit hits, click **New WARP IP** in the app and confirm. Your internet drops for a few seconds, then the download continues.
+4. If it says WARP gave the same IP again, try once more later, or use Proton VPN instead.
 
 ### Which free VPN should I use?
 
