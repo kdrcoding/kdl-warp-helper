@@ -142,6 +142,7 @@ Each "server file" (`.conf`) is like a key to one Proton server. You need severa
 What happens next:
 
 - When MEGA says "limit reached", Auto Switch connects the next server within about a minute. The download continues by itself.
+- If a server is **slower than 1 MB/s for a whole minute**, it moves to a faster one too (that slow server is skipped for 30 minutes). You can change the `1` at the top of `ProtonAutoSwitch.ps1` (`$slowMBps`).
 - A server MEGA limited is skipped for 6 hours, then tried again.
 - When no download has run for 3 minutes, it turns the VPN off and closes. Your normal internet is back.
 - Right-click the shield for **Switch server now**, **Open config folder** or **Stop (VPN off)**.
