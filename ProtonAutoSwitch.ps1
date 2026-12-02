@@ -94,6 +94,13 @@ function Disconnect-Tunnel {
 # Next config that MEGA did not block in the last $restHours hours (oldest block first if all are).
 function Get-NextConf {
     $now = Get-Date
+    # Read the folder again so newly added server files are used without a restart.
+    $fresh = @(Get-ChildItem -LiteralPath $confDir -Filter *.conf -ErrorAction SilentlyContinue | Sort-Object Name)
+    if ($fresh.Count -ge 2) {
+        if ($fresh.Count -ne $script:confs.Count) { Write-Log "server files now: $($fresh.Count)" }
+        $script:confs = $fresh
+    }
+    $confs = $script:confs
     $n = $confs.Count
     for ($k = 1; $k -le $n; $k++) {
         $c = $confs[($script:idx + $k) % $n]

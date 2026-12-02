@@ -146,6 +146,7 @@ What happens next:
 - When MEGA says "limit reached", Auto Switch connects the next server within about a minute. The download continues by itself.
 - If a server is **slower than your MB/s number for a whole minute**, it moves to a faster one too (that slow server is skipped for 30 minutes). Change the number in the app's bottom row; Auto Switch picks it up within seconds.
 - A server MEGA limited is skipped for 6 hours, then tried again.
+- Running out of servers? Make more `.conf` files and drop them in `proton-configs`. Auto Switch uses them at the next switch, no restart needed.
 - When no download has run for 3 minutes, it turns the VPN off and closes. Your normal internet is back.
 - Right-click the shield for **Switch server now**, **Open config folder** or **Stop (VPN off)**.
 
