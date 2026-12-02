@@ -42,6 +42,10 @@ Double-click **`Start MEGA Easy Downloader.bat`**.
 2. Click **Choose...** and pick where to save it. Use an **empty folder** for a new download.
 3. Click **Download**.
 
+The link and folder fields slide away, and the window shows just the progress, the speed and the time left:
+
+![Downloading](docs/app-downloading.png)
+
 Now just wait. You can minimize the window. When it's finished you hear a sound, the folder opens, and the window shows this:
 
 ![Download finished](docs/app-done.png)

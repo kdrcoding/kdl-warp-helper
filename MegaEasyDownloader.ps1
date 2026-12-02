@@ -116,15 +116,18 @@ Add-Type -Namespace Native -Name Dwm -MemberDefinition '[DllImport("dwmapi.dll")
 $form.Add_HandleCreated({ $dark = 1; [void][Native.Dwm]::DwmSetWindowAttribute($form.Handle, 20, [ref]$dark, 4) })
 
 $form.Controls.Add((New-Label $AppName 24 16 500 34 $FontTitle))
-$form.Controls.Add((New-Label 'Paste a MEGA link, pick a folder, press Download.' 24 50 560 22 $FontSmall $C.Dim))
+$lblSub = New-Label 'Paste a MEGA link, pick a folder, press Download.' 24 50 590 22 $FontSmall $C.Dim
+$form.Controls.Add($lblSub)
 
-$form.Controls.Add((New-Label '1.  MEGA link' 24 88 300 22 $FontBold))
+$lblLink = New-Label '1.  MEGA link' 24 88 300 22 $FontBold
+$form.Controls.Add($lblLink)
 $tbLink = New-Box 24 114 498 30
 $form.Controls.Add($tbLink)
 $btnPaste = New-Button 'Paste' 530 113 86 30
 $form.Controls.Add($btnPaste)
 
-$form.Controls.Add((New-Label '2.  Save to' 24 156 300 22 $FontBold))
+$lblFolder = New-Label '2.  Save to' 24 156 300 22 $FontBold
+$form.Controls.Add($lblFolder)
 $tbFolder = New-Box 24 182 498 30
 $tbFolder.ReadOnly = $true
 $form.Controls.Add($tbFolder)
@@ -188,6 +191,57 @@ function Set-Bar([double]$frac, $color) {
     $script:barFrac = [math]::Max(0.0, [math]::Min(1.0, $frac))   # 0.0/1.0: with 0/1 PowerShell rounds to whole numbers
     if ($color) { $script:barColor = $color }
     $bar.Invalidate()
+}
+
+# ---------------- fold the link + folder away while downloading ----------------
+# While a download runs, only the Stop button, the progress and the help card stay visible;
+# everything slides up and the window gets shorter. It comes back when the download ends.
+$InputControls = @($lblLink, $tbLink, $btnPaste, $lblFolder, $tbFolder, $btnFolder)
+$MovingControls = @($btnGo, $card, $help)
+$FoldBy = P 140
+$script:folded = $false
+$script:foldStep = 0
+$foldTimer = New-Object System.Windows.Forms.Timer
+$foldTimer.Interval = 15
+$foldTimer.Add_Tick({
+    $steps = 8
+    $dir = if ($script:folded) { 1 } else { -1 }   # folding moves things up
+    $script:foldStep++
+    $d = [int][math]::Round($FoldBy * $script:foldStep / $steps) - [int][math]::Round($FoldBy * ($script:foldStep - 1) / $steps)
+    foreach ($c in $MovingControls) { $c.Top -= $dir * $d }
+    $form.ClientSize = New-Object System.Drawing.Size($form.ClientSize.Width, ($form.ClientSize.Height - $dir * $d))
+    if ($script:foldStep -ge $steps) {
+        $foldTimer.Stop()
+        if (-not $script:folded) { foreach ($c in $InputControls) { $c.Visible = $true } }
+    }
+})
+function Set-Folded([bool]$fold, [bool]$animate = $true) {
+    if ($fold -eq $script:folded) { return }
+    $foldTimer.Stop()
+    # finish a half-done slide first
+    if ($script:foldStep -gt 0 -and $script:foldStep -lt 8) {
+        $dir = if ($script:folded) { 1 } else { -1 }
+        $rest = $FoldBy - [int][math]::Round($FoldBy * $script:foldStep / 8)
+        foreach ($c in $MovingControls) { $c.Top -= $dir * $rest }
+        $form.ClientSize = New-Object System.Drawing.Size($form.ClientSize.Width, ($form.ClientSize.Height - $dir * $rest))
+        if (-not $script:folded) { foreach ($c in $InputControls) { $c.Visible = $true } }
+    }
+    $script:folded = $fold
+    $script:foldStep = 0
+    if ($fold) {
+        foreach ($c in $InputControls) { $c.Visible = $false }
+        $lblSub.Text = 'Saving to: ' + $tbFolder.Text
+    } else {
+        $lblSub.Text = 'Paste a MEGA link, pick a folder, press Download.'
+    }
+    if ($animate) { $foldTimer.Start() }
+    else {
+        $dir = if ($fold) { 1 } else { -1 }
+        foreach ($c in $MovingControls) { $c.Top -= $dir * $FoldBy }
+        $form.ClientSize = New-Object System.Drawing.Size($form.ClientSize.Width, ($form.ClientSize.Height - $dir * $FoldBy))
+        $script:foldStep = 8
+        if (-not $fold) { foreach ($c in $InputControls) { $c.Visible = $true } }
+    }
 }
 
 # ---------------- actions offered in the help card ----------------
@@ -295,6 +349,7 @@ $btnGo.Add_Click({
     $script:starts = 0; $script:userStopped = $false
     $script:running = $true
     $btnGo.Text = 'Stop'; $btnGo.BackColor = $C.Btn; $btnGo.Enabled = $true
+    Set-Folded $true (-not $Test)
     Start-Engine
     Write-Log "start: '$($tbFolder.Text)'"
     $timer.Start()
@@ -305,6 +360,7 @@ function Finish-Run($title, $text, $color) {
     $script:running = $false
     $btnGo.Text = 'Download'; $btnGo.BackColor = $C.Accent; $btnGo.Enabled = $true
     Set-Inputs $true
+    Set-Folded $false (-not $Test)
     $lblPct.Text = $title
     Set-Help $title $text $color 'Open folder' $OpenFolder $null $null $null $null
     Write-Log "end: $title"
@@ -425,6 +481,7 @@ if ($Screenshot) {
         switch ($ShotState) {
             'ready' { Set-Ready }
             'downloading' {
+                Set-Folded $true $false
                 $btnGo.Text = 'Stop'; $btnGo.BackColor = $C.Btn
                 $lblPct.Text = '47.3%'; Set-Bar 0.473 $C.Blue
                 $lblStats.Text = '65.10 GB of 137.40 GB   |   14.8 MB/s   |   about 1 h 23 min left'
@@ -432,6 +489,7 @@ if ($Screenshot) {
                 Show-Downloading
             }
             'limit' {
+                Set-Folded $true $false
                 $btnGo.Text = 'Stop'; $btnGo.BackColor = $C.Btn
                 $lblPct.Text = '61.8%   paused: MEGA limit'; Set-Bar 0.618 $C.Warn
                 $lblStats.Text = '84.90 GB of 137.40 GB   |   tries again every 30 seconds'
