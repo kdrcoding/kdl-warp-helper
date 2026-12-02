@@ -1,4 +1,2 @@
-helper.log
-last-download.json
-kdl-result.jsonl
-docs/node_modules/
+*.log
+

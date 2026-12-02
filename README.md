@@ -1,149 +1,117 @@
-# kdl-warp-helper
+# MEGA Easy Downloader
 
-**Keeps big MEGA downloads going on Windows, without you watching them.**
+**Download big MEGA files and folders on Windows, in one simple window.**
 
-You start a 100 GB MEGA download and go to bed. In the morning it's stuck at 40%: MEGA's download limit kicked in, or the connection dropped and the downloader quit. This little tool watches the download for you and fixes that:
+Paste the link, pick a folder, press **Download**. That's it.
 
-- 🛡️ It sits as a **shield icon next to your clock**. No window to keep open.
-- 🔄 **Download stopped moving for 60 seconds?** It gets you a **new internet address (IP)** through Cloudflare WARP, and the download carries on.
-- ♻️ **Downloader crashed or quit?** It gets a new IP and **starts it again**. The download **continues where it stopped**; nothing is lost.
+![MEGA Easy Downloader while downloading](docs/app-downloading.png)
+
+- 📊 **Real progress:** percent, GB done, speed and time left.
+- ♻️ **Never starts over.** Connection dropped, PC restarted, window closed? Press Download again: it continues where it stopped.
 - 🚫 **Never downloads a finished file twice.**
-- ✅ **Everything downloaded?** It tells you, opens the folder, and **quits by itself**.
+- 🛑 **Hit MEGA's download limit?** It tells you in plain words and gives you a one-click fix (see [MEGA's download limit](#megas-download-limit)).
+- 🔒 **Nothing hidden:** the whole app is one readable file, `MegaEasyDownloader.ps1`. No `.exe`, no installer, nothing runs in the background after you close it.
 
-It uses two free programs: **[kiwi-dl](https://github.com/ruizhengu/kiwi-dl)** (`kdl`), which does the actual MEGA download, and **[Cloudflare WARP](https://1.1.1.1)** (the "1.1.1.1" app), which gives the new IPs. This tool is the glue between them.
-
-> ⚠️ **Heads-up:** getting a new IP means re-registering WARP, which **drops your PC's whole internet for a few seconds** each time, and the Cloudflare app may flash its welcome screen. If WARP only has a couple of IPs where you live, this can happen often. Best used when you're away from the PC (overnight).
-
-> The screenshots below are example screens. They show exactly what the tool shows, with made-up paths and links.
+The actual downloading is done by the free tool **[kiwi-dl](https://github.com/ruizhengu/kiwi-dl)**. This app is the easy window on top of it.
 
 ---
 
-## What you need
+## Setup (one time, about 5 minutes)
 
-- Windows 10 or 11
-- About 10 minutes, once
+### 1. Download this app
 
-That's all. Everything below is free.
-
----
-
-## Setup (one time)
-
-### Step 1: Install Cloudflare WARP
-
-1. Go to **https://1.1.1.1** and download **WARP for Windows**.
-2. Install it and open it.
-3. Choose **Private browsing → Agree to terms & continue**, then press **Connect**.
-4. When it says **Connected**, you're done with this step.
-
-### Step 2: Install kiwi-dl (the MEGA downloader)
-
-1. Press the **Windows key**, type **PowerShell**, and open **Windows PowerShell**.
-2. Copy this line, paste it into the blue window (right-click pastes), and press **Enter**:
-
-   ```powershell
-   irm https://raw.githubusercontent.com/ruizhengu/kiwi-dl/main/install.ps1 | iex
-   ```
-
-3. Wait until it says it's finished, then **close PowerShell**.
-
-### Step 3: Get this tool
-
-1. At the top of this page, click the green **Code** button → **Download ZIP**.
-2. Open the ZIP and drag the **kdl-warp-helper** folder somewhere you'll find it again, for example your **Documents** folder.
+1. At the top of this page, click the green **Code** button, then **Download ZIP**.
+2. Open the ZIP and drag the folder inside to somewhere easy, for example **Documents**.
    (Don't run it from inside the ZIP.)
+
+### 2. Open it
+
+Double-click **`Start MEGA Easy Downloader.bat`**.
+
+> If Windows shows a blue box "Windows protected your PC", click **More info**, then **Run anyway**. Windows shows that for every downloaded script.
+
+### 3. Install kiwi-dl (first time only)
+
+The first time, the app shows this:
+
+![First-time setup](docs/app-setup.png)
+
+1. Click **Install kiwi-dl**. A blue PowerShell window opens and installs it.
+2. When it says **Done**, close that blue window.
+3. Click **Check again**. The **Download** button turns on.
+
+You only do this once.
 
 ---
 
 ## How to use it
 
-### 1. Double-click `start.bat`
+![Ready to download](docs/app-ready.png)
 
-It asks for the MEGA link. Paste it and click **OK**:
+1. **Copy the MEGA link** (the whole link, including the part after `#`) and click **Paste**.
+2. Click **Choose...** and pick where to save it. Use an **empty folder** for a new download.
+3. Click **Download**.
 
-![Paste the MEGA link](docs/1-paste-link.png)
+Now just wait. You can minimize the window. When it's finished you hear a sound, the folder opens, and the window shows this:
 
-Next, it asks **where to save** the download. Pick a folder and click **OK**.
+![Download finished](docs/app-done.png)
 
-> **Tip:** use an **empty folder** for each new download. To **continue an old download**, pick **the same link and the same folder** as before.
+### Continue a download later
 
-### 2. Watch it work (or don't)
-
-A window opens showing the download progress:
-
-![The download window](docs/4-kdl-window.png)
-
-**Leave this window open.** You can minimize it.
-
-The **shield icon** appears next to your clock. Hover over it to see how it's going: speed, how many seconds nothing has come in, and how many times it got a new IP:
-
-![The tray icon](docs/2-tray-icon.png)
-
-> Don't see it? Click the little **^** arrow next to the clock. The icon may be hiding there.
-
-### 3. Right-click the shield for options
-
-![The tray menu](docs/3-tray-menu.png)
-
-| Option | What it does |
-|---|---|
-| **New IP now** | Gets a new IP right away, if the download looks stuck to you. |
-| **Open download folder** | Opens the folder your files are going into. |
-| **Open log** | Shows what the tool did and when (see below). |
-| **Stop** | Stops the download and the tool. **Nothing is lost:** start again with the same link and folder to continue. |
-
-### 4. Done
-
-When everything is downloaded, you get this message, the folder opens, and the tool quits by itself:
-
-![Download finished](docs/6-finished.png)
+Closed the window, restarted the PC, or pressed **Stop**? Open the app again. It remembers your last link and folder. Press **Download**: it continues where it stopped and skips files that are already finished.
 
 ---
 
-## The log: what happened while I was away?
+## MEGA's download limit
 
-Right-click the shield → **Open log**. You'll see something like this:
+MEGA only lets each internet address (IP) download a few GB for free, then pauses it for a few hours. When that happens, the app shows:
 
-![The log](docs/5-log.png)
+![MEGA limit reached](docs/app-limit.png)
 
-- `new IP ... (no download for 60 s)`: the download got stuck, and the tool changed the IP.
-- `kdl stopped ... Connection aborted`: the downloader crashed; the tool started it again.
-- `STOP: Everything is downloaded`: finished.
+**Your download is safe.** You have three choices:
 
-The log file is `helper.log`, in the same folder as `start.bat`.
+| Button | What it does |
+|---|---|
+| **Open Proton VPN** / **Get Proton VPN (free)** | **Recommended.** Proton VPN is free with no data limit. It gives you a different IP, so MEGA lets you download again. See below. |
+| **New WARP IP** | Only if you have Cloudflare WARP (1.1.1.1). Gets a new WARP IP. ⚠️ Your PC's internet drops for a few seconds while it does that. |
+| *(do nothing)* | Just leave it open. It keeps trying and continues by itself when MEGA's limit wears off (usually a few hours). |
+
+### Using Proton VPN (free)
+
+1. Click **Get Proton VPN (free)** in the app, download it and install it.
+2. Open it, make a free account, and click **Connect**.
+3. The download continues by itself within about a minute.
+4. Limit hit again? In Proton VPN click **Change server**. It continues by itself again.
+
+> Free Proton servers are shared by many people, so some servers are already limited by MEGA. If it still says "paused: MEGA limit" after a minute or two, click **Change server** again.
+
+> Use **only one VPN at a time.** If you use Proton, turn Cloudflare WARP off.
 
 ---
 
 ## Questions
 
-**Is my download lost if my PC restarts or I press Stop?**
-No. Start `start.bat` again, give the **same link** and the **same folder**, and it continues. Finished files are skipped.
+**Where is my file while it's downloading?**
+In the folder you picked. Big files show their full size from the start, but they're only finished when the app says so. Don't open them before that.
 
-**It says "no new IP after 8 tries" in the log.**
-WARP only has a few IPs for your area, and MEGA may have limited all of them for a while. The tool waits 10 minutes and tries again on its own; the downloader also keeps retrying. Just leave it running.
+**It says "Already downloading into this folder".**
+Another download window (kdl) is using the same folder. Close it first; nothing is lost.
 
-**The Cloudflare app showed a "What would you like to use the client for?" window.**
-That can flash up for a moment while the tool gets a new IP; WARP is briefly between two registrations. Close it with the **X**. Don't change anything there; the tool reconnects by itself.
-
-**It says "kdl is already running".**
-Close the other download window first. Two downloads into the same folder would get in each other's way.
-
-**Windows says "Windows protected your PC".**
-Click **More info → Run anyway**. Windows shows this for downloaded scripts. You can open `kdl-warp-helper.ps1` in Notepad and read everything it does first.
-
-**Does it change my WARP settings?**
-It sets WARP to its normal full mode (all your internet traffic through WARP), because the DNS-only mode can't change your IP. WARP stays **on** when the tool finishes.
+**It says "MEGA did not accept this link".**
+The link is probably cut off. Copy it again, including the part after `#`.
 
 **Can I make it faster?**
-Open `kdl-warp-helper.ps1` in Notepad. At the top there are a few settings: `$Workers = 16` is how many connections per file (more can be faster). Save and start again.
+Open `MegaEasyDownloader.ps1` in Notepad. Near the top, `$Workers = 16` is the number of connections per file. More can be faster. Save, then open the app again.
+
+**Where are the logs?**
+`%LOCALAPPDATA%\MegaEasyDownloader\app.log`. Paste that path into the File Explorer address bar.
 
 ---
 
 ## Good to know
 
-- This tool only **automates** two separate free programs. It does nothing secret. The whole tool is one readable file: `kdl-warp-helper.ps1`.
-- **Respect MEGA's and Cloudflare's terms of service**, and only download things you're allowed to download. You use this at your own risk.
-- Not affiliated with MEGA, Cloudflare, or kiwi-dl.
+- Only download things you're allowed to download, and respect MEGA's terms. Use at your own risk.
+- Not affiliated with MEGA, Proton, Cloudflare or kiwi-dl.
 
 ## License
 
