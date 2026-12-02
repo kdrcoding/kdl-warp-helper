@@ -344,7 +344,7 @@ $btnGo.Add_Click({
         return
     }
     New-Item -ItemType Directory -Force -Path $tbFolder.Text | Out-Null
-    Save-Settings
+    if (-not $Test) { Save-Settings }   # tests never change your last link and folder
     Set-Inputs $false
     $lblPct.Text = 'Checking the link...'; $lblStats.Text = ''; $lblFile.Text = ''; Set-Bar 0 $C.Blue
     Set-Help 'Reading the file list from MEGA' 'This takes a few seconds.' $C.Blue $null $null $null $null $null $null
