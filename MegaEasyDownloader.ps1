@@ -107,7 +107,7 @@ function New-Box($x, $y, $w, $h) {
 # ---------------- window ----------------
 $form = New-Object System.Windows.Forms.Form
 $form.Text = $AppName
-$form.ClientSize = New-Object System.Drawing.Size((P 640), (P 520))
+$form.ClientSize = New-Object System.Drawing.Size((P 640), (P 556))
 $form.FormBorderStyle = 'FixedSingle'; $form.MaximizeBox = $false
 $form.StartPosition = 'CenterScreen'; $form.BackColor = $C.Bg; $form.ForeColor = $C.Text
 $form.Icon = [System.Drawing.Icon]::ExtractAssociatedIcon((Join-Path $PSHOME 'powershell.exe'))
@@ -177,6 +177,23 @@ $btnH1 = New-Button '' 16 56 180 28
 $btnH2 = New-Button '' 204 56 180 28
 $btnH3 = New-Button '' 392 56 184 28
 foreach ($b in $btnH1, $btnH2, $btnH3) { $b.Font = $FontSmall; $b.Visible = $false; $help.Controls.Add($b) }
+
+# settings row: Auto Switch on/off + how slow is "too slow"
+$opts = New-Object System.Windows.Forms.Panel
+$opts.Location = New-Object System.Drawing.Point((P 24), (P 514)); $opts.Size = New-Object System.Drawing.Size((P 592), (P 30))
+$opts.BackColor = $C.Bg
+$form.Controls.Add($opts)
+$cbAuto = New-Object System.Windows.Forms.CheckBox
+$cbAuto.Text = 'Auto switch server when MEGA limits or speed is below'
+$cbAuto.Location = New-Object System.Drawing.Point(0, (P 4)); $cbAuto.Size = New-Object System.Drawing.Size((P 372), (P 24))
+$cbAuto.Font = $FontSmall; $cbAuto.ForeColor = $C.Text; $cbAuto.FlatStyle = 'Flat'; $cbAuto.Cursor = [System.Windows.Forms.Cursors]::Hand
+$opts.Controls.Add($cbAuto)
+$numSlow = New-Object System.Windows.Forms.NumericUpDown
+$numSlow.Location = New-Object System.Drawing.Point((P 374), (P 4)); $numSlow.Size = New-Object System.Drawing.Size((P 56), (P 24))
+$numSlow.DecimalPlaces = 1; $numSlow.Increment = 0.5; $numSlow.Minimum = 0.1; $numSlow.Maximum = 100; $numSlow.Value = 1
+$numSlow.BackColor = $C.Card; $numSlow.ForeColor = $C.Text; $numSlow.Font = $FontSmall; $numSlow.BorderStyle = 'FixedSingle'
+$opts.Controls.Add($numSlow)
+$opts.Controls.Add((New-Label 'MB/s' 436 7 60 20 $FontSmall $C.Dim))
 $script:h1 = $null; $script:h2 = $null; $script:h3 = $null
 $btnH1.Add_Click({ if ($script:h1) { & $script:h1 } })
 $btnH2.Add_Click({ if ($script:h2) { & $script:h2 } })
@@ -198,7 +215,7 @@ function Set-Bar([double]$frac, $color) {
 # While a download runs, only the Stop button, the progress and the help card stay visible;
 # everything slides up and the window gets shorter. It comes back when the download ends.
 $InputControls = @($lblLink, $tbLink, $btnPaste, $lblFolder, $tbFolder, $btnFolder)
-$MovingControls = @($btnGo, $card, $help)
+$MovingControls = @($btnGo, $card, $help, $opts)
 $FoldBy = P 140
 $script:folded = $false
 $script:foldStep = 0
@@ -250,7 +267,22 @@ $OpenFolder = { if ($tbFolder.Text -and (Test-Path -LiteralPath $tbFolder.Text))
 $OpenProton = {
     if (Test-Path -LiteralPath $ProtonExe) { Start-Process $ProtonExe } else { Start-Process $ProtonUrl }
 }
-$StartAutoSwitch = { Start-Process -FilePath $AutoSwitch -WindowStyle Hidden }
+$StartAutoSwitch = { $script:autoAskedAt = [datetime]::MinValue; Start-AutoSwitch }
+# Is Proton Auto Switch already running? (it runs as administrator; its lock may be visible but not openable)
+function Test-AutoSwitchRunning {
+    try { $m = $null; return [System.Threading.Mutex]::TryOpenExisting('Global\MegaProtonAutoSwitch', [ref]$m) }
+    catch [System.UnauthorizedAccessException] { return $true }
+    catch { return $false }
+}
+# Starts Auto Switch once (Windows asks Yes/No: it needs admin rights to change VPN servers).
+function Start-AutoSwitch {
+    if (Test-AutoSwitchRunning) { return }
+    if ((Get-Date) -lt $script:autoAskedAt.AddMinutes(10)) { return }   # do not ask again and again
+    $script:autoAskedAt = Get-Date
+    Write-Log 'starting Proton Auto Switch'
+    try { Start-Process -FilePath $AutoSwitch -WindowStyle Hidden } catch {}
+}
+$script:autoAskedAt = [datetime]::MinValue
 function Test-AutoSwitchReady {
     (Test-Path -LiteralPath $WireGuardExe) -and (Test-Path -LiteralPath $AutoSwitch) -and
         (@(Get-ChildItem -LiteralPath (Join-Path $Here 'proton-configs') -Filter *.conf -ErrorAction SilentlyContinue).Count -ge 2)
@@ -295,7 +327,23 @@ $saved = $null
 if (Test-Path -LiteralPath $SettingsFile) { try { $saved = Get-Content -LiteralPath $SettingsFile -Raw | ConvertFrom-Json } catch {} }
 $tbLink.Text = $(if ($saved) { $saved.link } else { '' })
 $tbFolder.Text = $(if ($saved -and $saved.folder) { $saved.folder } else { Join-Path $env:USERPROFILE 'Downloads\MEGA' })
-function Save-Settings { @{ link = $tbLink.Text.Trim(); folder = $tbFolder.Text } | ConvertTo-Json | Set-Content -LiteralPath $SettingsFile }
+function Save-Settings {
+    @{ link = $tbLink.Text.Trim(); folder = $tbFolder.Text; autoSwitch = $cbAuto.Checked; slowMBps = [double]$numSlow.Value } |
+        ConvertTo-Json | Set-Content -LiteralPath $SettingsFile
+}
+if ($saved -and $null -ne $saved.autoSwitch) { $cbAuto.Checked = [bool]$saved.autoSwitch }
+if ($saved -and $saved.slowMBps) { try { $numSlow.Value = [decimal][math]::Max(0.1, [math]::Min(100.0, [double]$saved.slowMBps)) } catch {} }
+$cbAuto.Add_CheckedChanged({
+    if ($cbAuto.Checked -and -not (Test-AutoSwitchReady)) {
+        $a = [System.Windows.Forms.MessageBox]::Show("Auto Switch needs a one-time setup first:`n`n1. Install WireGuard (free)`n2. Put 2 or more Proton VPN WireGuard files (*.conf) in the proton-configs folder`n`nOpen the step-by-step guide now?", $AppName, 'YesNo', 'Information')
+        if ($a -eq 'Yes') { Start-Process 'https://github.com/kdrcoding/mega-easy-downloader#automatic-server-switching-free-no-clicking' }
+        $cbAuto.Checked = $false
+        return
+    }
+    if (-not $Screenshot -and -not $Test) { Save-Settings }
+    if ($cbAuto.Checked -and $script:running) { $script:autoAskedAt = [datetime]::MinValue; Start-AutoSwitch }
+})
+$numSlow.Add_ValueChanged({ if (-not $Screenshot -and -not $Test) { Save-Settings } })
 
 $btnPaste.Add_Click({ $t = [System.Windows.Forms.Clipboard]::GetText(); if ($t) { $tbLink.Text = $t.Trim() } })
 $btnFolder.Add_Click({
@@ -353,6 +401,7 @@ $btnGo.Add_Click({
     $btnGo.Text = 'Stop'; $btnGo.BackColor = $C.Btn; $btnGo.Enabled = $true
     Set-Folded $true (-not $Test)
     Start-Engine
+    if ($cbAuto.Checked -and -not $Test) { Start-AutoSwitch }
     Write-Log "start: '$($tbFolder.Text)'"
     $timer.Start()
 })
@@ -442,6 +491,7 @@ function Update-Run {
     # MEGA's download limit
     if ($state -eq 'quota') {
         if (-not $script:limitShown) { $script:limitShown = $true; Write-Log 'MEGA download limit reached' }
+        if ($cbAuto.Checked -and -not $Test) { Start-AutoSwitch }   # not running (closed, or Yes not clicked): ask again, at most every 10 min
         Set-Bar $frac $C.Warn
         $lblPct.Text = '{0:N1}%   paused: MEGA limit' -f ($frac * 100)
         $lblStats.Text = "$(Format-Size $done) of $(Format-Size $total)   |   tries again every 30 seconds"

@@ -29,6 +29,8 @@ $idleQuit  = 180    # no download running this long = done, disconnect and quit
 $slowMBps  = 1      # slower than this (MB per second) for a whole minute = switch to a faster server
 $slowSec   = 60
 $slowRestMin = 30   # a slow server is skipped for this long (a blocked one for $restHours hours)
+$appSettings = Join-Path $dataDir 'settings.json'  # MEGA Easy Downloader's settings: autoSwitch on/off, slowMBps
+function Get-AppSettings { try { Get-Content -LiteralPath $appSettings -Raw -ErrorAction Stop | ConvertFrom-Json } catch { $null } }
 
 New-Item -ItemType Directory -Force $dataDir | Out-Null
 function Write-Log($m) { "$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')  $m" | Add-Content $log }
@@ -171,6 +173,9 @@ $script:switchedAt = Get-Date
 $script:lastKdl = Get-Date
 $script:busy = $false
 $script:lastDone = -1
+$script:slowNow = $slowMBps
+$s0 = Get-AppSettings
+$script:autoAtStart = [bool]($s0 -and $s0.autoSwitch)
 $script:speed = New-Object System.Collections.Generic.List[object]
 $script:lastDoneAt = Get-Date
 
@@ -186,6 +191,10 @@ $timer.Add_Tick({
     if ($script:busy) { return }
     $script:busy = $true
     try {
+        # follow the switch and the speed limit set in MEGA Easy Downloader
+        $as = Get-AppSettings
+        if ($as -and $as.slowMBps) { $script:slowNow = [double]$as.slowMBps } else { $script:slowNow = $slowMBps }
+        if ($script:autoAtStart -and $as -and $as.autoSwitch -eq $false) { Stop-All 'Turned off in MEGA Easy Downloader.'; return }
         if (Test-KdlRunning) { $script:lastKdl = Get-Date }
         elseif (((Get-Date) - $script:lastKdl).TotalSeconds -ge $idleQuit) { Stop-All 'No download running any more.'; return }
         # Only switch when MEGA said "limit" AND no bytes arrived for 45 s
@@ -200,7 +209,7 @@ $timer.Add_Tick({
         $span = ($script:speed[$script:speed.Count - 1].t - $script:speed[0].t).TotalSeconds
         if ($st -eq 'downloading' -and $done -ge 0 -and $span -ge $slowSec -and ((Get-Date) - $script:switchedAt).TotalSeconds -ge 90) {
             $rate = ($done - $script:speed[0].b) / $span
-            if ($rate -lt $slowMBps * 1MB) {
+            if ($rate -lt $script:slowNow * 1MB) {
                 # back-date the mark so this server rests only $slowRestMin minutes
                 $script:blocked[$script:current] = (Get-Date).AddHours(-$restHours).AddMinutes($slowRestMin); Save-State
                 [void](Connect-Next ("slow: {0:N2} MB/s" -f ($rate / 1MB)))

@@ -10,7 +10,7 @@ Paste the link, pick a folder, press **Download**. That's it.
 - ♻️ **Never starts over.** Connection dropped, PC restarted, window closed? Press Download again: it continues where it stopped.
 - 🚫 **Never downloads a finished file twice.**
 - 🛑 **Hit MEGA's download limit?** It tells you in plain words and gives you a one-click fix (see [MEGA's download limit](#megas-download-limit)).
-- 🔁 **Optional, free: Proton Auto Switch.** Moves to another free Proton VPN server by itself every time MEGA's limit hits, so big downloads run without you (see [Automatic server switching](#automatic-server-switching-free-no-clicking)).
+- 🔁 **Optional, free: Proton Auto Switch.** One tick in the app: it moves to another free Proton VPN server by itself every time MEGA's limit hits or the speed drops below your number, so big downloads run without you (see [Automatic server switching](#automatic-server-switching-free-no-clicking)).
 - 🔒 **Nothing hidden:** the whole app is plain readable files (`MegaEasyDownloader.ps1`, `MegaEngine.cs`, `ProtonAutoSwitch.ps1`). No `.exe`, no installer, nothing else to install, nothing runs in the background after you close it.
 - ✅ **Checks every finished file** with MEGA's own checksum, so you know it is not damaged.
 
@@ -134,15 +134,17 @@ Each "server file" (`.conf`) is like a key to one Proton server. You need severa
 #### Every time you download
 
 1. In the **Proton VPN app**, click **Disconnect**. (Auto Switch connects through WireGuard instead. Two VPNs at once don't work.)
-2. Start your download in **MEGA Easy Downloader** as usual.
-3. Double-click **`Start Proton Auto Switch.bat`**.
+2. In **MEGA Easy Downloader**, tick **Auto switch server when MEGA limits or speed is below [1] MB/s** at the bottom of the window. Change the number if you like (for example `2` = switch when slower than 2 MB/s). The app remembers it.
+3. Start your download as usual. Auto Switch starts by itself.
 4. Windows asks *"Do you want to allow this app to make changes?"*. Click **Yes**. (It needs this to switch VPN servers.)
 5. A **shield icon** appears at the bottom right, next to the clock. Done. You can walk away.
+
+> Untick the box any time: Auto Switch turns the VPN off and closes. You can also start it by hand with **`Start Proton Auto Switch.bat`**.
 
 What happens next:
 
 - When MEGA says "limit reached", Auto Switch connects the next server within about a minute. The download continues by itself.
-- If a server is **slower than 1 MB/s for a whole minute**, it moves to a faster one too (that slow server is skipped for 30 minutes). You can change the `1` at the top of `ProtonAutoSwitch.ps1` (`$slowMBps`).
+- If a server is **slower than your MB/s number for a whole minute**, it moves to a faster one too (that slow server is skipped for 30 minutes). Change the number in the app's bottom row; Auto Switch picks it up within seconds.
 - A server MEGA limited is skipped for 6 hours, then tried again.
 - When no download has run for 3 minutes, it turns the VPN off and closes. Your normal internet is back.
 - Right-click the shield for **Switch server now**, **Open config folder** or **Stop (VPN off)**.
