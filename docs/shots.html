@@ -1,0 +1,123 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<style>
+  :root { --bg:#202020; --panel:#2b2b2b; --line:#3a3a3a; --text:#f3f3f3; --dim:#a8a8a8; --accent:#4cc2ff; --ok:#6ccb5f; --warn:#fcd34d; --err:#ff6b6b; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:#5b6b7c; font-family:"Segoe UI Variable","Segoe UI",system-ui,sans-serif; color:var(--text); }
+  .shot { display:inline-block; padding:28px; background:linear-gradient(135deg,#334155,#1e293b); margin:0 0 40px 0; }
+  .win { background:var(--bg); border:1px solid var(--line); border-radius:8px; box-shadow:0 18px 40px rgba(0,0,0,.45); overflow:hidden; }
+  .titlebar { height:32px; display:flex; align-items:center; gap:8px; padding:0 12px; font-size:12px; color:#ddd; background:#1c1c1c; }
+  .titlebar .x { margin-left:auto; color:#bbb; font-size:14px; }
+  .body { padding:18px 20px; font-size:14px; line-height:1.5; }
+  .btn { display:inline-block; padding:6px 22px; border-radius:4px; background:#3a3a3a; border:1px solid #4a4a4a; font-size:13px; margin-left:8px; }
+  .btn.primary { background:#0067c0; border-color:#1a7fd6; }
+  input.field { width:100%; background:#1c1c1c; border:1px solid #4a4a4a; border-bottom:2px solid var(--accent); color:var(--text); padding:7px 9px; font:13px "Segoe UI"; border-radius:4px; }
+  /* terminal */
+  .term { background:#0c0c0c; font-family:"Cascadia Mono",Consolas,monospace; font-size:13px; line-height:1.45; padding:14px 16px; white-space:pre; color:#ccc; }
+  .c-ok{color:var(--ok)} .c-acc{color:var(--accent)} .c-warn{color:var(--warn)} .c-dim{color:#888} .c-err{color:var(--err)} .b{font-weight:700;color:#fff}
+  .bar { display:inline-block; vertical-align:-2px; height:12px; background:#333; }
+  .bar i { display:block; height:100%; background:var(--accent); }
+  /* taskbar */
+  .taskbar { width:560px; height:48px; background:#1c1c1c; border-top:1px solid #333; display:flex; align-items:center; justify-content:flex-end; gap:14px; padding:0 14px; font-size:12px; color:#ddd; position:relative; }
+  .tray-ico { width:20px; height:20px; display:grid; place-items:center; border-radius:4px; }
+  .tray-ico.hl { background:#3a3a3a; }
+  .clock { text-align:right; line-height:1.25; }
+  .tooltip { position:absolute; bottom:56px; right:70px; background:#2b2b2b; border:1px solid #444; border-radius:6px; padding:6px 10px; font-size:12px; white-space:nowrap; box-shadow:0 8px 20px rgba(0,0,0,.4); }
+  .menu { position:absolute; bottom:56px; right:60px; background:#2b2b2b; border:1px solid #444; border-radius:8px; padding:4px; font-size:13px; width:250px; box-shadow:0 8px 20px rgba(0,0,0,.4); }
+  .menu div { padding:7px 12px; border-radius:4px; }
+  .menu div.hl { background:#3a3a3a; }
+  .menu hr { border:0; border-top:1px solid #444; margin:4px 6px; }
+  .desk { width:560px; height:230px; position:relative; background:linear-gradient(135deg,#334155,#1e293b); }
+  .toast { position:absolute; right:12px; bottom:12px; width:360px; background:#2b2b2b; border:1px solid #444; border-radius:8px; padding:14px 16px; box-shadow:0 12px 30px rgba(0,0,0,.5); font-size:13px; }
+  .toast .h { font-weight:600; font-size:14px; margin-bottom:4px; display:flex; gap:8px; align-items:center; }
+  .toast .app { font-size:11px; color:var(--dim); margin-bottom:8px; }
+  .note { font-family:Consolas,monospace; font-size:12.5px; line-height:1.55; padding:12px 14px; background:#1e1e1e; white-space:pre; color:#ddd; }
+</style></head>
+<body>
+
+<!-- shield icon used in several shots -->
+<svg width="0" height="0" style="position:absolute">
+  <symbol id="shield" viewBox="0 0 24 24"><path d="M12 2l8 3v6c0 5-3.4 9.4-8 11-4.6-1.6-8-6-8-11V5l8-3z" fill="#3b82f6"/><path d="M12 4.2l6 2.3V11c0 4-2.6 7.5-6 8.8V4.2z" fill="#facc15"/></symbol>
+</svg>
+
+<!-- 1: ask for the link -->
+<div class="shot" id="s1"><div class="win" style="width:520px">
+  <div class="titlebar">kdl-warp-helper<span class="x">✕</span></div>
+  <div class="body">
+    <div style="margin-bottom:6px">Paste the MEGA link (file or folder).</div>
+    <div style="color:var(--dim);margin-bottom:14px">Example: https://mega.nz/folder/XXXX#YYYY</div>
+    <input class="field" value="https://mega.nz/folder/AbCdEfGh#K3y-0f-Your-Sh4red-F0lder">
+    <div style="text-align:right;margin-top:18px"><span class="btn primary">OK</span><span class="btn">Cancel</span></div>
+  </div>
+</div></div>
+
+<!-- 2: tray tooltip -->
+<div class="shot" id="s2"><div class="desk" style="height:120px"></div>
+  <div class="taskbar">
+    <div class="tooltip">14.8 MB/s | idle 0s | new IPs 3</div>
+    <span>^</span>
+    <span class="tray-ico hl"><svg width="18" height="18"><use href="#shield"/></svg></span>
+    <span>📶</span><span>🔊</span>
+    <div class="clock">6:12 PM<br>12/1/2026</div>
+  </div>
+</div>
+
+<!-- 3: tray menu -->
+<div class="shot" id="s3"><div class="desk" style="height:190px"></div>
+  <div class="taskbar">
+    <div class="menu">
+      <div>New IP now</div>
+      <div class="hl">Open download folder</div>
+      <div>Open log</div>
+      <hr>
+      <div>Stop (you can continue later)</div>
+    </div>
+    <span>^</span>
+    <span class="tray-ico hl"><svg width="18" height="18"><use href="#shield"/></svg></span>
+    <span>📶</span><span>🔊</span>
+    <div class="clock">6:12 PM<br>12/1/2026</div>
+  </div>
+</div>
+
+<!-- 4: kdl window -->
+<div class="shot" id="s4"><div class="win" style="width:820px">
+  <div class="titlebar">Windows PowerShell<span class="x">✕</span></div>
+<div class="term"><span class="c-acc b">Download</span>
+<span class="c-dim">Windows AMD64 · Windows 11 · 801.20 GB free · ~/Downloads/MEGA</span>
+
+<span class="c-acc b">➤Folder https://mega.nz/folder/AbCdEfGh#&lt;key&gt;</span>
+
+<span class="b">Overall</span>
+<span class="bar" style="width:270px"><i style="width:47%"></i></span>  <span class="b">47.3%</span> · 65.10 GB / 137.40 GB · <span class="c-acc">14.80 MB/s</span> · <span class="c-warn b">ETA 1:23:07</span> · <span class="c-dim">2/3 files</span>
+
+<span class="c-ok">✓</span> Big Folder\readme.png
+<span class="bar" style="width:270px"><i style="width:100%;background:var(--ok)"></i></span> 100.0% · 89.92 KB / 89.92 KB · <span class="c-ok">Done</span>
+<span class="c-ok">✓</span> Big Folder\part-small.7z
+<span class="bar" style="width:270px"><i style="width:100%;background:var(--ok)"></i></span> 100.0% · 1.38 GB / 1.38 GB · <span class="c-ok">Done</span>
+<span class="c-acc">↓</span> Big Folder\part-big.7z
+<span class="bar" style="width:270px"><i style="width:46%"></i></span>  46.4% · 63.72 GB / 137.40 GB · <span class="c-acc">14.80 MB/s</span> · <span class="c-warn b">ETA 1:23:07</span></div>
+</div></div>
+
+<!-- 5: log -->
+<div class="shot" id="s5"><div class="win" style="width:820px">
+  <div class="titlebar">helper.log - Notepad<span class="x">✕</span></div>
+<div class="note">2026-12-01 18:04:18  started: folder 'C:\Users\you\Downloads\MEGA', IP 104.28.195.187
+2026-12-01 18:04:18  kdl started (start 1, skipping 2 finished file(s))
+2026-12-01 18:31:40  new IP 1 (no download for 60 s): 104.28.195.187 -> 104.28.195.192
+2026-12-01 18:52:02  kdl stopped with code 1 before the download was done: Connection aborted.
+2026-12-01 18:52:20  new IP 2 (kdl stopped): 104.28.195.192 -> 104.28.195.187
+2026-12-01 18:52:20  kdl started (start 2, skipping 2 finished file(s))
+2026-12-01 20:15:33  STOP: Everything is downloaded to:
+C:\Users\you\Downloads\MEGA</div>
+</div></div>
+
+<!-- 6: finished toast -->
+<div class="shot" id="s6"><div class="desk">
+  <div class="toast">
+    <div class="app">Windows PowerShell</div>
+    <div class="h"><svg width="18" height="18"><use href="#shield"/></svg>Download finished</div>
+    <div style="color:#ddd">Everything is downloaded to:<br>C:\Users\you\Downloads\MEGA</div>
+  </div>
+</div></div>
+
+</body></html>
