@@ -12,6 +12,8 @@ You start a 100 GB MEGA download and go to bed. In the morning it's stuck at 40%
 
 It uses two free programs: **[kiwi-dl](https://github.com/ruizhengu/kiwi-dl)** (`kdl`), which does the actual MEGA download, and **[Cloudflare WARP](https://1.1.1.1)** (the "1.1.1.1" app), which gives the new IPs. This tool is the glue between them.
 
+> ⚠️ **Heads-up:** getting a new IP means re-registering WARP, which **drops your PC's whole internet for a few seconds** each time, and the Cloudflare app may flash its welcome screen. If WARP only has a couple of IPs where you live, this can happen often. Best used when you're away from the PC (overnight).
+
 > The screenshots below are example screens. They show exactly what the tool shows, with made-up paths and links.
 
 ---
