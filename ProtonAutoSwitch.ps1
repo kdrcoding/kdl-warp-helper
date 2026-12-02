@@ -167,6 +167,8 @@ $script:current = ''
 $script:switchedAt = Get-Date
 $script:lastKdl = Get-Date
 $script:busy = $false
+$script:lastDone = -1
+$script:lastDoneAt = Get-Date
 
 Write-Log "started with $($confs.Count) configs"
 $ip = Connect-Next 'start'
@@ -182,7 +184,12 @@ $timer.Add_Tick({
     try {
         if (Test-KdlRunning) { $script:lastKdl = Get-Date }
         elseif (((Get-Date) - $script:lastKdl).TotalSeconds -ge $idleQuit) { Stop-All 'No download running any more.'; return }
-        if (Test-Limit) {
+        # Only switch when MEGA said "limit" AND no bytes arrived for 45 s
+        # (one refused connection while the others still download is not a real limit).
+        try { $done = [long](Get-Content -LiteralPath $engStat -Raw -ErrorAction Stop).Split('|')[2] } catch { $done = -1 }
+        if ($done -ne $script:lastDone) { $script:lastDone = $done; $script:lastDoneAt = Get-Date }
+        $still = ((Get-Date) - $script:lastDoneAt).TotalSeconds -ge 45
+        if ($still -and (Test-Limit)) {
             $script:blocked[$script:current] = Get-Date; Save-State
             [void](Connect-Next 'MEGA limit')
         }

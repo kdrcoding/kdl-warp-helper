@@ -223,6 +223,7 @@ namespace EasyMega
         volatile bool stop;
         Thread thread;
         long quotaUntilTicks;
+        long lastSuccessTicks;          // when any connection last finished a chunk
         readonly object logLock = new object();
         DateTime lastQuotaLog = DateTime.MinValue;
 
@@ -556,12 +557,20 @@ namespace EasyMega
                                 lock (done) done[idx] = true;
                                 Interlocked.Add(ref DoneBytes, len[idx]);
                                 Interlocked.Exchange(ref dirty, 1);
+                                Interlocked.Exchange(ref lastSuccessTicks, DateTime.UtcNow.Ticks);
                                 backoff = 1000;
                                 if (State == "quota") { State = "downloading"; QuotaSince = DateTime.MinValue; Log("download moving again"); }
                             }
                             catch (QuotaException)
                             {
                                 lock (queue) queue.Enqueue(idx);
+                                // Other connections still finished chunks in the last 15 s: MEGA only refused this one.
+                                // Let just this connection rest a little instead of pausing everything.
+                                if (DateTime.UtcNow.Ticks - Interlocked.Read(ref lastSuccessTicks) < TimeSpan.FromSeconds(15).Ticks)
+                                {
+                                    Thread.Sleep(5000);
+                                    continue;
+                                }
                                 Interlocked.Exchange(ref quotaUntilTicks, DateTime.UtcNow.AddSeconds(30).Ticks);
                                 lock (urlLock) urlStale = true;
                                 if (State != "quota") { State = "quota"; QuotaSince = DateTime.Now; }
