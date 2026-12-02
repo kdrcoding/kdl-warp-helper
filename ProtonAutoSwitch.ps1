@@ -75,9 +75,19 @@ if (-not $got) {
 # ---------- state: when MEGA blocked each config ----------
 $script:blocked = @{}
 if (Test-Path $stateFile) {
-    try { (Get-Content $stateFile -Raw | ConvertFrom-Json).PSObject.Properties | ForEach-Object { $script:blocked[$_.Name] = [datetime]$_.Value } } catch {}
+    try {
+        (Get-Content $stateFile -Raw | ConvertFrom-Json).PSObject.Properties | ForEach-Object {
+            $v = $_.Value
+            if ($v -isnot [string] -and $v.value) { $v = $v.value }   # old files saved the whole date object
+            try { $script:blocked[$_.Name] = [datetime]::Parse([string]$v, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind).ToLocalTime() } catch {}
+        }
+    } catch {}
 }
-function Save-State { $script:blocked | ConvertTo-Json | Set-Content $stateFile }
+# Dates saved as plain round-trip text (o) so they read back the same on any PC.
+function Save-State {
+    $o = [ordered]@{}; foreach ($k in $script:blocked.Keys) { $o[$k] = $script:blocked[$k].ToUniversalTime().ToString('o') }
+    $o | ConvertTo-Json | Set-Content $stateFile
+}
 
 function Get-Ip {
     try {
@@ -110,6 +120,17 @@ function Get-NextConf {
     $oldest = $confs | Sort-Object { $script:blocked[$_.Name] } | Select-Object -First 1
     $script:idx = [array]::IndexOf($confs, $oldest)
     return $oldest
+}
+
+# True when another server (not the current one) is rested and ready.
+function Test-FreeServer {
+    $now = Get-Date
+    foreach ($c in @(Get-ChildItem -LiteralPath $confDir -Filter *.conf -ErrorAction SilentlyContinue)) {
+        if ($c.Name -eq $script:current) { continue }
+        $b = $script:blocked[$c.Name]
+        if (-not $b -or ($now - $b).TotalHours -ge $restHours) { return $true }
+    }
+    return $false
 }
 
 function Connect-Next($why) {
@@ -225,7 +246,8 @@ $timer.Add_Tick({
         $span = ($script:speed[$script:speed.Count - 1].t - $script:speed[0].t).TotalSeconds
         if ($st -eq 'downloading' -and $done -ge 0 -and $span -ge $slowSec -and ((Get-Date) - $script:switchedAt).TotalSeconds -ge 90) {
             $rate = ($done - $script:speed[0].b) / $span
-            if ($rate -lt $script:slowNow * 1MB) {
+            # Only when another rested server exists: reconnecting to the same one only makes it slower.
+            if ($rate -lt $script:slowNow * 1MB -and (Test-FreeServer)) {
                 # back-date the mark so this server rests only $slowRestMin minutes
                 $script:blocked[$script:current] = (Get-Date).AddHours(-$restHours).AddMinutes($slowRestMin); Save-State
                 [void](Connect-Next ("slow: {0:N2} MB/s" -f ($rate / 1MB)))
